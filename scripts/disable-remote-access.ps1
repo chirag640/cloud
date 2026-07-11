@@ -10,16 +10,19 @@ $ErrorActionPreference = 'Stop'
 function Invoke-TailscaleCommand {
   param([string[]]$Arguments)
 
-  $output = & tailscale @Arguments 2>&1
+  $exe = Get-TailscaleExe
+  $output = & $exe @Arguments 2>&1
   return [pscustomobject]@{
     ExitCode = $LASTEXITCODE
     Output = ($output -join "`n")
   }
 }
 
-if (-not (Get-Command tailscale -ErrorAction SilentlyContinue)) {
+if (-not (Test-TailscaleInstalled)) {
   throw 'Tailscale is not installed or tailscale.exe is not on PATH.'
 }
+
+$tailscaleExe = Get-TailscaleExe
 
 $off = Invoke-TailscaleCommand -Arguments @('serve', 'off')
 if ($off.ExitCode -eq 0) {
@@ -37,7 +40,7 @@ if (-not $ResetAllServeConfig) {
 }
 
 Write-Warning 'Resetting all Tailscale Serve mappings on this device.'
-& tailscale serve reset
+& $tailscaleExe serve reset
 if ($LASTEXITCODE -ne 0) {
   throw 'tailscale serve reset failed.'
 }

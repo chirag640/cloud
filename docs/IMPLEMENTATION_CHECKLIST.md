@@ -61,14 +61,14 @@ This checklist breaks the project into controlled phases. Items must be updated 
 ## Phase 5: Frontend
 
 - [x] React/Vite app shell.
-- [ ] First-run setup, login, password change.
+- [x] First-run setup, login, password change.
 - [x] File browser with grid/list layouts.
 - [x] Mobile bottom navigation and desktop sidebar.
 - [x] Upload tray with progress and cancel.
 - [x] Camera/file picker support.
 - [x] Gallery and previews.
 - [x] Dashboard with storage, activity, backup, and remote-access health.
-- [ ] Settings for sessions, approval, theme, backup status.
+- [x] Settings for sessions, approval, theme, backup status.
 - [x] Dark/light/system theme.
 
 ## Phase 6: Windows Scripts

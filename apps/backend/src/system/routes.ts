@@ -7,6 +7,7 @@ import { asyncHandler } from "../http/asyncHandler.js";
 import { sendSuccess } from "../http/response.js";
 import { getSafeNetworkInfo } from "./network.js";
 import { getRemoteAccessStatus } from "./remoteAccess.js";
+import { runtimeHealth } from "./runtimeHealth.js";
 
 export function systemRoutes(prisma: PrismaClient, config: AppConfig): Router {
   const router = Router();
@@ -25,6 +26,7 @@ export function systemRoutes(prisma: PrismaClient, config: AppConfig): Router {
           backendBindAddress: `${config.host}:${config.port}`,
           publicExposureAllowed: false,
         },
+        runtime: runtimeHealth.health(),
       });
     }),
   );

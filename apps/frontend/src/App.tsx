@@ -6,6 +6,7 @@ import {
   Check,
   Download,
   File,
+  FileText,
   Folder,
   Grid3X3,
   HardDrive,
@@ -45,6 +46,16 @@ import {
 type Tab = "dashboard" | "files" | "gallery" | "recycle" | "settings";
 type Theme = "system" | "light" | "dark";
 type LayoutMode = "list" | "grid";
+type PreviewKind = "image" | "video" | "audio" | "pdf" | "text" | "other";
+type ConfirmTone = "default" | "danger";
+
+interface ConfirmAction {
+  title: string;
+  message: string;
+  confirmLabel: string;
+  tone?: ConfirmTone;
+  onConfirm: () => Promise<void>;
+}
 
 interface AuthState {
   user: User | null;
@@ -171,6 +182,7 @@ export function App(): ReactElement {
             onLogout={handleLogout}
             theme={theme}
             setTheme={setTheme}
+            user={auth.user}
           />
         ) : null}
       </main>
@@ -352,6 +364,9 @@ function FilesView({ galleryOnly }: { galleryOnly: boolean }): ReactElement {
   );
   const [sortBy, setSortBy] = useState("name");
   const [preview, setPreview] = useState<FileItem | null>(null);
+  const [confirmAction, setConfirmAction] = useState<ConfirmAction | null>(
+    null,
+  );
   const [uploads, setUploads] = useState<UploadProgress[]>([]);
   const [dragActive, setDragActive] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -467,9 +482,17 @@ function FilesView({ galleryOnly }: { galleryOnly: boolean }): ReactElement {
     void uploadFiles(event.dataTransfer.files);
   };
 
-  const removeFile = async (file: FileItem): Promise<void> => {
-    await api.delete(`/api/v1/files/${file.id}`);
-    await refresh();
+  const removeFile = (file: FileItem): void => {
+    setConfirmAction({
+      title: "Move to recycle bin",
+      message: file.originalName,
+      confirmLabel: "Move to recycle",
+      tone: "danger",
+      onConfirm: async () => {
+        await api.delete(`/api/v1/files/${file.id}`);
+        await refresh();
+      },
+    });
   };
 
   const renameFile = async (file: FileItem): Promise<void> => {
@@ -631,12 +654,9 @@ function FilesView({ galleryOnly }: { galleryOnly: boolean }): ReactElement {
               className="file-main"
               onClick={() => setPreview(file)}
               title="Preview"
+              aria-label={`Preview ${file.originalName}`}
             >
-              {file.mimeType.startsWith("image/") ? (
-                <Image size={22} />
-              ) : (
-                <File size={22} />
-              )}
+              {fileIcon(file)}
               <span>{file.originalName}</span>
               <small>{formatBytes(file.size)}</small>
             </button>
@@ -645,6 +665,7 @@ function FilesView({ galleryOnly }: { galleryOnly: boolean }): ReactElement {
                 className="icon-button"
                 href={`/api/v1/downloads/files/${file.id}`}
                 title="Download"
+                aria-label={`Download ${file.originalName}`}
               >
                 <Download size={18} />
               </a>
@@ -652,13 +673,15 @@ function FilesView({ galleryOnly }: { galleryOnly: boolean }): ReactElement {
                 className="icon-button"
                 onClick={() => void renameFile(file)}
                 title="Rename"
+                aria-label={`Rename ${file.originalName}`}
               >
                 <MoreVertical size={18} />
               </button>
               <button
                 className="icon-button danger"
-                onClick={() => void removeFile(file)}
+                onClick={() => removeFile(file)}
                 title="Delete"
+                aria-label={`Delete ${file.originalName}`}
               >
                 <Trash2 size={18} />
               </button>
@@ -669,6 +692,12 @@ function FilesView({ galleryOnly }: { galleryOnly: boolean }): ReactElement {
 
       {preview ? (
         <PreviewDialog file={preview} onClose={() => setPreview(null)} />
+      ) : null}
+      {confirmAction ? (
+        <ConfirmDialog
+          action={confirmAction}
+          onClose={() => setConfirmAction(null)}
+        />
       ) : null}
     </section>
   );
@@ -682,31 +711,58 @@ function PreviewDialog({
   onClose: () => void;
 }): ReactElement {
   const url = `/api/v1/previews/files/${file.id}`;
+  const kind = previewKind(file);
   return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true">
+    <div
+      className="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Preview ${file.originalName}`}
+    >
       <div className="preview-modal">
         <header>
-          <strong>{file.originalName}</strong>
-          <button className="icon-button" onClick={onClose} title="Close">
-            <X size={18} />
-          </button>
+          <div className="preview-title">
+            <strong>{file.originalName}</strong>
+            <small>
+              {file.mimeType || "Unknown type"} - {formatBytes(file.size)}
+            </small>
+          </div>
+          <div className="row-actions">
+            <a
+              className="icon-button"
+              href={`/api/v1/downloads/files/${file.id}`}
+              title="Download"
+              aria-label={`Download ${file.originalName}`}
+            >
+              <Download size={18} />
+            </a>
+            <button className="icon-button" onClick={onClose} title="Close">
+              <X size={18} />
+            </button>
+          </div>
         </header>
-        {file.mimeType.startsWith("image/") ? (
-          <img src={url} alt={file.originalName} />
-        ) : null}
-        {file.mimeType.startsWith("video/") ? (
-          <video src={url} controls />
-        ) : null}
-        {file.mimeType.startsWith("audio/") ? (
-          <audio src={url} controls />
-        ) : null}
-        {file.mimeType === "application/pdf" ? (
-          <iframe src={url} title={file.originalName} />
-        ) : null}
-        {file.mimeType.startsWith("text/") ||
-        file.mimeType === "application/json" ? (
-          <iframe src={url} title={file.originalName} />
-        ) : null}
+        <div className="preview-body">
+          {kind === "image" ? <img src={url} alt={file.originalName} /> : null}
+          {kind === "video" ? <video src={url} controls /> : null}
+          {kind === "audio" ? <audio src={url} controls /> : null}
+          {kind === "pdf" || kind === "text" ? (
+            <iframe src={url} title={file.originalName} />
+          ) : null}
+          {kind === "other" ? (
+            <div className="preview-fallback">
+              <File size={44} />
+              <strong>{file.originalName}</strong>
+              <span>{file.mimeType || "Preview unavailable"}</span>
+              <a
+                className="primary-button"
+                href={`/api/v1/downloads/files/${file.id}`}
+              >
+                <Download size={18} />
+                <span>Download</span>
+              </a>
+            </div>
+          ) : null}
+        </div>
       </div>
     </div>
   );
@@ -718,6 +774,9 @@ function RecycleView(): ReactElement {
     files: [],
   });
   const [error, setError] = useState<string | null>(null);
+  const [confirmAction, setConfirmAction] = useState<ConfirmAction | null>(
+    null,
+  );
 
   const refresh = useCallback(async () => {
     setContents(await api.get<DirectoryContents>("/api/v1/recycle-bin"));
@@ -735,9 +794,30 @@ function RecycleView(): ReactElement {
     await refresh();
   };
 
-  const purge = async (type: "file" | "folder", id: string): Promise<void> => {
-    await api.delete(`/api/v1/recycle-bin/${id}?type=${type}`);
-    await refresh();
+  const purge = (type: "file" | "folder", id: string, name: string): void => {
+    setConfirmAction({
+      title: "Delete permanently",
+      message: name,
+      confirmLabel: "Delete forever",
+      tone: "danger",
+      onConfirm: async () => {
+        await api.delete(`/api/v1/recycle-bin/${id}?type=${type}`);
+        await refresh();
+      },
+    });
+  };
+
+  const emptyRecycleBin = (): void => {
+    setConfirmAction({
+      title: "Empty recycle bin",
+      message: "All recycled files and folders will be permanently deleted.",
+      confirmLabel: "Empty",
+      tone: "danger",
+      onConfirm: async () => {
+        await api.post("/api/v1/recycle-bin/empty");
+        await refresh();
+      },
+    });
   };
 
   return (
@@ -746,9 +826,7 @@ function RecycleView(): ReactElement {
         <h2>Recycle</h2>
         <button
           className="icon-button danger"
-          onClick={() =>
-            void api.post("/api/v1/recycle-bin/empty").then(refresh)
-          }
+          onClick={emptyRecycleBin}
           title="Empty"
         >
           <Trash2 size={18} />
@@ -762,7 +840,7 @@ function RecycleView(): ReactElement {
             icon={<Folder size={22} />}
             name={folder.name}
             onRestore={() => void restore("folder", folder.id)}
-            onPurge={() => void purge("folder", folder.id)}
+            onPurge={() => purge("folder", folder.id, folder.name)}
           />
         ))}
         {contents.files.map((file) => (
@@ -771,10 +849,16 @@ function RecycleView(): ReactElement {
             icon={<File size={22} />}
             name={file.originalName}
             onRestore={() => void restore("file", file.id)}
-            onPurge={() => void purge("file", file.id)}
+            onPurge={() => purge("file", file.id, file.originalName)}
           />
         ))}
       </div>
+      {confirmAction ? (
+        <ConfirmDialog
+          action={confirmAction}
+          onClose={() => setConfirmAction(null)}
+        />
+      ) : null}
     </section>
   );
 }
@@ -890,12 +974,13 @@ function Dashboard(): ReactElement {
         title="Network"
         value={network?.addresses.at(0)?.address ?? "Localhost"}
       />
+      <StatusBand title="Outside Wi-Fi" value={remoteAccessLabel(remote)} />
       <StatusBand
-        title="Tailscale"
+        title="Sleep/wake"
         value={
-          remote?.serveEnabled
-            ? (remote.privateHttpsUrl ?? "Enabled")
-            : "Disabled"
+          health?.runtime.lastClockGapAt
+            ? `Resume seen ${formatDateTime(health.runtime.lastClockGapAt)}`
+            : "No recent sleep"
         }
       />
       <ActivityPanel
@@ -904,7 +989,7 @@ function Dashboard(): ReactElement {
           dashboard?.recentUploads.map((upload) => ({
             id: upload.id,
             label: upload.originalName,
-            detail: `${upload.status} · ${formatBytes(upload.bytesReceived)}`,
+            detail: `${upload.status} - ${formatBytes(upload.bytesReceived)}`,
           })) ?? []
         }
         empty="No uploads yet"
@@ -964,31 +1049,92 @@ function SettingsView({
   onLogout,
   theme,
   setTheme,
+  user,
 }: {
   onLogout: () => Promise<void>;
   theme: Theme;
   setTheme: (theme: Theme) => void;
+  user: User;
 }): ReactElement {
   const [sessions, setSessions] = useState<Session[]>([]);
+  const [dashboard, setDashboard] = useState<DashboardSummary | null>(null);
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [settingsError, setSettingsError] = useState<string | null>(null);
+  const [settingsMessage, setSettingsMessage] = useState<string | null>(null);
+  const [confirmAction, setConfirmAction] = useState<ConfirmAction | null>(
+    null,
+  );
 
   const refresh = useCallback(async () => {
-    const data = await api.get<{ sessions: Session[] }>(
-      "/api/v1/auth/sessions",
-    );
-    setSessions(data.sessions);
+    const [sessionData, dashboardData] = await Promise.all([
+      api.get<{ sessions: Session[] }>("/api/v1/auth/sessions"),
+      api.get<DashboardSummary>("/api/v1/dashboard"),
+    ]);
+    setSessions(sessionData.sessions);
+    setDashboard(dashboardData);
   }, []);
 
   useEffect(() => {
-    refresh().catch(() => undefined);
+    refresh().catch((err: unknown) => setSettingsError(readError(err)));
   }, [refresh]);
 
-  const revoke = async (session: Session): Promise<void> => {
-    await api.delete(`/api/v1/auth/sessions/${session.id}`);
+  const changePassword = async (event: FormEvent): Promise<void> => {
+    event.preventDefault();
+    setSettingsError(null);
+    setSettingsMessage(null);
+    try {
+      await api.post("/api/v1/auth/change-password", {
+        currentPassword,
+        newPassword,
+        logoutOtherSessions: true,
+      });
+      setCurrentPassword("");
+      setNewPassword("");
+      setSettingsMessage("Password changed.");
+      await refresh();
+    } catch (err) {
+      setSettingsError(readError(err));
+    }
+  };
+
+  const revoke = (session: Session): void => {
+    setConfirmAction({
+      title: "Log out device",
+      message: session.deviceName ?? "Device",
+      confirmLabel: "Log out",
+      tone: "danger",
+      onConfirm: async () => {
+        await api.delete(`/api/v1/auth/sessions/${session.id}`);
+        await refresh();
+      },
+    });
+  };
+
+  const approve = async (session: Session): Promise<void> => {
+    await api.post(`/api/v1/auth/sessions/${session.id}/approve`);
     await refresh();
+  };
+
+  const reject = (session: Session): void => {
+    setConfirmAction({
+      title: "Reject device",
+      message: session.deviceName ?? "Device",
+      confirmLabel: "Reject",
+      tone: "danger",
+      onConfirm: async () => {
+        await api.post(`/api/v1/auth/sessions/${session.id}/reject`);
+        await refresh();
+      },
+    });
   };
 
   return (
     <section className="settings-grid">
+      {settingsError ? <p className="notice error">{settingsError}</p> : null}
+      {settingsMessage ? (
+        <p className="notice success">{settingsMessage}</p>
+      ) : null}
       <div className="surface">
         <h2>Theme</h2>
         <div className="segmented">
@@ -1015,6 +1161,48 @@ function SettingsView({
           </button>
         </div>
       </div>
+      <StatusBand
+        title="New device approval"
+        value={user.requireNewDeviceApproval ? "Required" : "Off"}
+      />
+      <StatusBand
+        title="Latest backup"
+        value={
+          dashboard?.backup.latest
+            ? dashboard.backup.latest.status
+            : "No backup recorded"
+        }
+      />
+      <div className="surface">
+        <h2>Password</h2>
+        <form
+          className="auth-form"
+          onSubmit={(event) => void changePassword(event)}
+        >
+          <label>
+            Current password
+            <input
+              type="password"
+              value={currentPassword}
+              onChange={(event) => setCurrentPassword(event.target.value)}
+              autoComplete="current-password"
+            />
+          </label>
+          <label>
+            New password
+            <input
+              type="password"
+              value={newPassword}
+              onChange={(event) => setNewPassword(event.target.value)}
+              autoComplete="new-password"
+            />
+          </label>
+          <button className="primary-button" type="submit">
+            <Check size={18} />
+            <span>Change password</span>
+          </button>
+        </form>
+      </div>
       <div className="surface">
         <div className="toolbar">
           <h2>Sessions</h2>
@@ -1034,13 +1222,35 @@ function SettingsView({
                 <span>{session.deviceName ?? "Device"}</span>
                 <small>{session.approvalStatus}</small>
               </div>
-              <button
-                className="icon-button danger"
-                onClick={() => void revoke(session)}
-                title="Log out device"
-              >
-                <LogOut size={18} />
-              </button>
+              <div className="row-actions">
+                {session.approvalStatus === "pending" && !session.revokedAt ? (
+                  <>
+                    <button
+                      className="icon-button"
+                      onClick={() => void approve(session)}
+                      title="Approve device"
+                    >
+                      <Check size={18} />
+                    </button>
+                    <button
+                      className="icon-button danger"
+                      onClick={() => void reject(session)}
+                      title="Reject device"
+                    >
+                      <X size={18} />
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    className="icon-button danger"
+                    onClick={() => void revoke(session)}
+                    disabled={Boolean(session.revokedAt)}
+                    title="Log out device"
+                  >
+                    <LogOut size={18} />
+                  </button>
+                )}
+              </div>
             </div>
           ))}
         </div>
@@ -1049,6 +1259,12 @@ function SettingsView({
           <span>Log out</span>
         </button>
       </div>
+      {confirmAction ? (
+        <ConfirmDialog
+          action={confirmAction}
+          onClose={() => setConfirmAction(null)}
+        />
+      ) : null}
     </section>
   );
 }
@@ -1115,6 +1331,64 @@ function ThemeSwitch({
   );
 }
 
+function ConfirmDialog({
+  action,
+  onClose,
+}: {
+  action: ConfirmAction;
+  onClose: () => void;
+}): ReactElement {
+  const [busy, setBusy] = useState(false);
+  const [dialogError, setDialogError] = useState<string | null>(null);
+
+  const confirm = async (): Promise<void> => {
+    setBusy(true);
+    setDialogError(null);
+    try {
+      await action.onConfirm();
+      onClose();
+    } catch (err) {
+      setDialogError(readError(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div
+      className="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label={action.title}
+    >
+      <div className="confirm-modal">
+        <h2>{action.title}</h2>
+        <p>{action.message}</p>
+        {dialogError ? <p className="form-error">{dialogError}</p> : null}
+        <div className="dialog-actions">
+          <button className="secondary-button" onClick={onClose} type="button">
+            <X size={18} />
+            <span>Cancel</span>
+          </button>
+          <button
+            className={
+              action.tone === "danger"
+                ? "primary-button danger"
+                : "primary-button"
+            }
+            onClick={() => void confirm()}
+            disabled={busy}
+            type="button"
+          >
+            <Trash2 size={18} />
+            <span>{busy ? "Working" : action.confirmLabel}</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function LoadingScreen({ message }: { message: string }): ReactElement {
   return (
     <main className="auth-screen">
@@ -1124,6 +1398,57 @@ function LoadingScreen({ message }: { message: string }): ReactElement {
       </div>
     </main>
   );
+}
+
+const TEXT_PREVIEW_EXTENSIONS = new Set([
+  ".css",
+  ".csv",
+  ".env",
+  ".html",
+  ".ini",
+  ".js",
+  ".json",
+  ".jsx",
+  ".log",
+  ".md",
+  ".sql",
+  ".ts",
+  ".tsx",
+  ".txt",
+  ".xml",
+  ".yaml",
+  ".yml",
+]);
+
+function previewKind(file: FileItem): PreviewKind {
+  if (file.mimeType.startsWith("image/")) return "image";
+  if (file.mimeType.startsWith("video/")) return "video";
+  if (file.mimeType.startsWith("audio/")) return "audio";
+  if (file.mimeType === "application/pdf") return "pdf";
+  if (isTextPreview(file)) return "text";
+  return "other";
+}
+
+function isTextPreview(file: FileItem): boolean {
+  return (
+    file.mimeType.startsWith("text/") ||
+    file.mimeType === "application/json" ||
+    (file.extension !== null && TEXT_PREVIEW_EXTENSIONS.has(file.extension))
+  );
+}
+
+function fileIcon(file: FileItem): ReactElement {
+  if (file.mimeType.startsWith("image/")) return <Image size={22} />;
+  if (isTextPreview(file)) return <FileText size={22} />;
+  return <File size={22} />;
+}
+
+function remoteAccessLabel(remote: RemoteAccessStatus | null): string {
+  if (!remote) return "Checking";
+  if (!remote.tailscaleInstalled) return "Install Tailscale";
+  if (remote.tailnetConnected === false) return "Sign in to Tailscale";
+  if (remote.serveEnabled) return remote.privateHttpsUrl ?? "Enabled";
+  return "Run enable script";
 }
 
 function upsertProgress(
@@ -1148,6 +1473,10 @@ function formatBytes(value: string): string {
   if (bytes < 1024 * 1024 * 1024)
     return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
   return `${(bytes / 1024 / 1024 / 1024).toFixed(1)} GB`;
+}
+
+function formatDateTime(value: string): string {
+  return new Date(value).toLocaleString();
 }
 
 function readError(error: unknown): string {

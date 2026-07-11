@@ -183,29 +183,27 @@ describe("auth routes", () => {
     await login(thirdAgent, thirdCsrf, "New-Correct-Horse-42!");
   });
 
-  it("supports optional approval for new device sessions", async () => {
+  it("auto-approves loopback sessions even when requireNewDeviceApproval is on", async () => {
+    // Enable the approval guard.
     await setupAdmin(agent, csrfToken, { requireNewDeviceApproval: true });
+
+    // A second login from the test runner (loopback 127.0.0.1) must ALWAYS be
+    // approved — loopback is a trusted network and bypassing it prevents the
+    // admin from getting locked out on their own machine.
     const phoneAgent = request.agent(server.app);
     const phoneCsrf = await getCsrfToken(phoneAgent);
     const phoneLogin = await login(phoneAgent, phoneCsrf);
-    expect(phoneLogin.session.approvalStatus).toBe("pending");
+    expect(phoneLogin.session.approvalStatus).toBe("approved");
 
-    await phoneAgent.get("/api/v1/files").expect(403);
-
-    const sessions = await agent.get("/api/v1/auth/sessions").expect(200);
-    const pending = sessionsResponseSchema
-      .parse(sessions.body as unknown)
-      .data.sessions.find((session) => session.approvalStatus === "pending");
-    expect(pending).toBeDefined();
-    if (!pending) {
-      throw new Error("Expected a pending device session.");
-    }
-
-    await agent
-      .post(`/api/v1/auth/sessions/${pending.id}/approve`)
-      .set("x-csrf-token", csrfToken)
-      .expect(200);
+    // A loopback-approved session must have full API access immediately.
     await phoneAgent.get("/api/v1/files").expect(200);
+
+    // The sessions list must show both sessions as approved.
+    const sessions = await agent.get("/api/v1/auth/sessions").expect(200);
+    const allApproved = sessionsResponseSchema
+      .parse(sessions.body as unknown)
+      .data.sessions.every((s) => s.approvalStatus === "approved");
+    expect(allApproved).toBe(true);
   });
 
   it("recovers an account with a one-time recovery code", async () => {

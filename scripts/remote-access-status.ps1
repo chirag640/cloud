@@ -6,7 +6,8 @@ $ErrorActionPreference = 'Stop'
 function Invoke-TailscaleCommand {
   param([string[]]$Arguments)
 
-  $output = & tailscale @Arguments 2>&1
+  $exe = Get-TailscaleExe
+  $output = & $exe @Arguments 2>&1
   return [pscustomobject]@{
     ExitCode = $LASTEXITCODE
     Output = ($output -join "`n")
@@ -16,10 +17,18 @@ function Invoke-TailscaleCommand {
 function Get-PrivateHttpsUrl {
   param([string]$Text)
 
+  # Plain-text output: https://hostname.tailnet.ts.net (tailnet only)
   $match = [regex]::Match($Text, 'https://[^\s"''<>]+')
   if ($match.Success) {
-    return $match.Value
+    return $match.Value.TrimEnd('/')
   }
+
+  # JSON output: key is "hostname:443" — reconstruct the URL
+  $jsonMatch = [regex]::Match($Text, '"([^"]+\.ts\.net):\d+"')
+  if ($jsonMatch.Success) {
+    return "https://$($jsonMatch.Groups[1].Value)"
+  }
+
   return $null
 }
 
@@ -31,7 +40,7 @@ Write-HomeVaultSection 'HomeVault Remote Access Status'
 Write-Host "Local backend expected: 127.0.0.1:$port"
 Write-Host "HomeVault local health: $(if (Test-HomeVaultLocalHealth -Port $port) { 'running' } else { 'down' })"
 
-if (-not (Get-Command tailscale -ErrorAction SilentlyContinue)) {
+if (-not (Test-TailscaleInstalled)) {
   Write-Host 'Tailscale installed: no'
   Write-Host 'Tailnet connected: unknown'
   Write-Host 'Serve enabled: unknown'
@@ -44,13 +53,15 @@ $status = Invoke-TailscaleCommand -Arguments @('status', '--json')
 $tailnetConnected = $status.ExitCode -eq 0 -and $status.Output -match '"BackendState"\s*:\s*"Running"'
 Write-Host "Tailnet connected: $(if ($tailnetConnected) { 'yes' } else { 'no' })"
 
-$serveStatus = Invoke-TailscaleCommand -Arguments @('serve', 'status', '--json')
-if ($serveStatus.ExitCode -ne 0) {
-  $serveStatus = Invoke-TailscaleCommand -Arguments @('serve', 'status')
-}
+$serveStatusJson = Invoke-TailscaleCommand -Arguments @('serve', 'status', '--json')
+$serveStatusText = Invoke-TailscaleCommand -Arguments @('serve', 'status')
 
-$serveEnabled = $serveStatus.ExitCode -eq 0 -and $serveStatus.Output -match '5050'
-$privateUrl = Get-PrivateHttpsUrl -Text $serveStatus.Output
+$serveEnabled = ($serveStatusJson.ExitCode -eq 0 -and $serveStatusJson.Output -match '5050') -or
+                ($serveStatusText.ExitCode -eq 0 -and $serveStatusText.Output -match '5050')
+$privateUrl = Get-PrivateHttpsUrl -Text $serveStatusText.Output
+if (-not $privateUrl) {
+  $privateUrl = Get-PrivateHttpsUrl -Text $serveStatusJson.Output
+}
 Write-Host "Serve enabled for HomeVault: $(if ($serveEnabled) { 'yes' } else { 'no' })"
 if ($privateUrl) {
   Write-Host "Private HTTPS URL: $privateUrl"

@@ -6,7 +6,8 @@ $ErrorActionPreference = 'Stop'
 function Invoke-TailscaleCommand {
   param([string[]]$Arguments)
 
-  $output = & tailscale @Arguments 2>&1
+  $exe = Get-TailscaleExe
+  $output = & $exe @Arguments 2>&1
   return [pscustomobject]@{
     ExitCode = $LASTEXITCODE
     Output = ($output -join "`n")
@@ -16,10 +17,18 @@ function Invoke-TailscaleCommand {
 function Get-PrivateHttpsUrl {
   param([string]$Text)
 
+  # Plain-text output: https://hostname.tailnet.ts.net (tailnet only)
   $match = [regex]::Match($Text, 'https://[^\s"''<>]+')
   if ($match.Success) {
-    return $match.Value
+    return $match.Value.TrimEnd('/')
   }
+
+  # JSON output: key is "hostname:443" — reconstruct the URL
+  $jsonMatch = [regex]::Match($Text, '"([^"]+\.ts\.net):\d+"')
+  if ($jsonMatch.Success) {
+    return "https://$($jsonMatch.Groups[1].Value)"
+  }
+
   return $null
 }
 
@@ -34,9 +43,11 @@ if ($port -ne 5050) {
   throw 'Refusing remote access because HomeVault is not configured for PORT=5050.'
 }
 
-if (-not (Get-Command tailscale -ErrorAction SilentlyContinue)) {
+if (-not (Test-TailscaleInstalled)) {
   throw 'Tailscale is not installed or tailscale.exe is not on PATH.'
 }
+
+$tailscaleExe = Get-TailscaleExe
 
 $status = Invoke-TailscaleCommand -Arguments @('status', '--json')
 if ($status.ExitCode -ne 0 -or $status.Output -notmatch '"BackendState"\s*:\s*"Running"') {
@@ -48,17 +59,18 @@ if (-not (Test-HomeVaultLocalHealth -Port $port)) {
 }
 
 Write-Host "Enabling Tailscale Serve for HomeVault on localhost port $port."
-& tailscale serve --bg 5050
+& $tailscaleExe serve --bg 5050
 if ($LASTEXITCODE -ne 0) {
   throw 'tailscale serve --bg 5050 failed.'
 }
 
-$serveStatus = Invoke-TailscaleCommand -Arguments @('serve', 'status', '--json')
-if ($serveStatus.ExitCode -ne 0) {
-  $serveStatus = Invoke-TailscaleCommand -Arguments @('serve', 'status')
-}
+$serveStatusJson = Invoke-TailscaleCommand -Arguments @('serve', 'status', '--json')
+$serveStatusText = Invoke-TailscaleCommand -Arguments @('serve', 'status')
 
-$privateUrl = Get-PrivateHttpsUrl -Text $serveStatus.Output
+$privateUrl = Get-PrivateHttpsUrl -Text $serveStatusText.Output
+if (-not $privateUrl) {
+  $privateUrl = Get-PrivateHttpsUrl -Text $serveStatusJson.Output
+}
 Write-Host ''
 Write-Host 'Tailscale Serve is enabled for HomeVault.'
 if ($privateUrl) {

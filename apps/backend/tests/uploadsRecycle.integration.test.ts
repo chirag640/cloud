@@ -144,6 +144,22 @@ describe("uploads, downloads, and recycle bin", () => {
     expect(zipBody.length).toBeGreaterThan(20);
   });
 
+  it("previews common text extensions with generic upload MIME", async () => {
+    const upload = await uploadFile(
+      "readme.md",
+      Buffer.from("# HomeVault", "utf8"),
+      "application/octet-stream",
+    );
+    const fileId = requireUploadedFileId(upload.data.uploads[0]?.file);
+
+    const preview = await agent
+      .get(`/api/v1/previews/files/${fileId}`)
+      .expect(200);
+
+    expect(preview.headers["content-type"]).toContain("text/plain");
+    expect(preview.text).toBe("# HomeVault");
+  });
+
   it("moves deleted files to recycle bin and restores them safely", async () => {
     const uploaded = (
       await uploadFile(

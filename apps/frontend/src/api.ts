@@ -85,6 +85,12 @@ export interface SystemHealth {
   storage: { ok: boolean; missing: string[] };
   database: { ok: boolean };
   remoteAccess: { backendBindAddress: string; publicExposureAllowed: boolean };
+  runtime: {
+    startedAt: string;
+    uptimeSeconds: number;
+    lastClockGapAt: string | null;
+    lastClockGapMs: number | null;
+  };
 }
 
 export interface NetworkInfo {

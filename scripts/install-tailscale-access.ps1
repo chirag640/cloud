@@ -6,7 +6,8 @@ $ErrorActionPreference = 'Stop'
 function Invoke-TailscaleCommand {
   param([string[]]$Arguments)
 
-  $output = & tailscale @Arguments 2>&1
+  $exe = Get-TailscaleExe
+  $output = & $exe @Arguments 2>&1
   return [pscustomobject]@{
     ExitCode = $LASTEXITCODE
     Output = ($output -join "`n")
@@ -19,7 +20,7 @@ $port = [int]$envValues['PORT']
 
 Write-HomeVaultSection 'Tailscale Access Check'
 
-if (-not (Get-Command tailscale -ErrorAction SilentlyContinue)) {
+if (-not (Test-TailscaleInstalled)) {
   Write-Host 'Tailscale is not installed or tailscale.exe is not on PATH.'
   Write-Host 'Install Tailscale for Windows, sign in to your tailnet, then rerun this script.'
   Write-Host 'Download: https://tailscale.com/download/windows'

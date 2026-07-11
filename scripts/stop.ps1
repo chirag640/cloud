@@ -4,7 +4,7 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\_homevault.ps1"
 
 $projectRoot = Get-HomeVaultProjectRoot
-$processes = Get-HomeVaultProcess -ProjectRoot $projectRoot
+$processes = @(Get-HomeVaultProcess -ProjectRoot $projectRoot)
 
 if ($processes.Count -eq 0) {
   Write-Host 'No HomeVault production server process was found.'

@@ -6,6 +6,7 @@ import { Router } from "express";
 import { z } from "zod";
 import type { AppConfig } from "../config/env.js";
 import { requireApprovedSession } from "../auth/session.js";
+import { allowSelfFraming } from "../security/http.js";
 import { AppError } from "../http/errors.js";
 import { asyncHandler } from "../http/asyncHandler.js";
 import { resolveExistingOriginalPath } from "../storage/fileStore.js";
@@ -18,6 +19,25 @@ const zipRequestSchema = z.object({
 });
 
 const TEXT_PREVIEW_LIMIT_BYTES = 512 * 1024;
+const TEXT_PREVIEW_EXTENSIONS = new Set([
+  ".css",
+  ".csv",
+  ".env",
+  ".html",
+  ".ini",
+  ".js",
+  ".json",
+  ".jsx",
+  ".log",
+  ".md",
+  ".sql",
+  ".ts",
+  ".tsx",
+  ".txt",
+  ".xml",
+  ".yaml",
+  ".yml",
+]);
 
 export function downloadRoutes(
   prisma: PrismaClient,
@@ -52,6 +72,7 @@ export function downloadRoutes(
 
   router.get(
     "/previews/files/:id",
+    allowSelfFraming(),
     ...approved,
     asyncHandler(async (request, response) => {
       const userId = requireUserId(request);
@@ -81,7 +102,7 @@ export function downloadRoutes(
         config,
         file.physicalRelativePath,
       );
-      response.setHeader("Content-Type", file.mimeType);
+      response.setHeader("Content-Type", previewContentType(file));
       response.setHeader("Content-Length", file.size.toString());
       response.setHeader(
         "Content-Disposition",
@@ -230,8 +251,20 @@ function isPreviewable(file: FileEntry): boolean {
 
 function isTextFile(file: FileEntry): boolean {
   return (
-    file.mimeType.startsWith("text/") || file.mimeType === "application/json"
+    file.mimeType.startsWith("text/") ||
+    file.mimeType === "application/json" ||
+    (file.extension !== null && TEXT_PREVIEW_EXTENSIONS.has(file.extension))
   );
+}
+
+function previewContentType(file: FileEntry): string {
+  if (isTextFile(file) && !file.mimeType.startsWith("text/")) {
+    return file.extension === ".json"
+      ? "application/json; charset=utf-8"
+      : "text/plain; charset=utf-8";
+  }
+
+  return file.mimeType;
 }
 
 function sanitizeDownloadFilename(filename: string): string {

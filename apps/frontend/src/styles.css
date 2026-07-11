@@ -125,6 +125,7 @@ a {
 .bottom-button,
 .icon-button,
 .primary-button,
+.secondary-button,
 .segmented button,
 .breadcrumb button {
   border: 1px solid transparent;
@@ -246,6 +247,11 @@ a {
   color: var(--danger);
 }
 
+.icon-button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .primary-button {
   min-height: 44px;
   display: inline-flex;
@@ -257,6 +263,33 @@ a {
   background: var(--accent);
   color: #ffffff;
   border-color: var(--accent);
+}
+
+.primary-button.danger {
+  background: var(--danger);
+  border-color: var(--danger);
+}
+
+.primary-button:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.secondary-button {
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 0 14px;
+  border-radius: 8px;
+  border-color: var(--line);
+  background: var(--surface);
+  color: var(--text);
+}
+
+.secondary-button:hover {
+  background: var(--surface-2);
 }
 
 .surface.drop-active {
@@ -565,9 +598,19 @@ progress {
   margin-bottom: 12px;
 }
 
+.settings-grid > .notice {
+  grid-column: 1 / -1;
+  margin-bottom: 0;
+}
+
 .notice.error {
   background: color-mix(in srgb, var(--danger) 12%, var(--surface));
   color: var(--danger);
+}
+
+.notice.success {
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+  color: var(--accent);
 }
 
 .modal-backdrop {
@@ -601,6 +644,28 @@ progress {
   border-bottom: 1px solid var(--line);
 }
 
+.preview-title {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.preview-title strong,
+.preview-title small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.preview-title small {
+  color: var(--muted);
+}
+
+.preview-body {
+  min-height: 0;
+  display: grid;
+}
+
 .preview-modal img,
 .preview-modal video,
 .preview-modal iframe {
@@ -615,6 +680,46 @@ progress {
   width: calc(100% - 28px);
   align-self: center;
   justify-self: center;
+}
+
+.preview-fallback {
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 10px;
+  padding: 24px;
+  text-align: center;
+}
+
+.preview-fallback span {
+  color: var(--muted);
+}
+
+.confirm-modal {
+  width: min(420px, 100%);
+  display: grid;
+  gap: 14px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow);
+  padding: 18px;
+}
+
+.confirm-modal h2,
+.confirm-modal p {
+  margin: 0;
+}
+
+.confirm-modal p {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
 }
 
 .bottom-nav {
@@ -678,6 +783,24 @@ progress {
 }
 
 @media (max-width: 640px) {
+  body {
+    overflow-x: hidden;
+  }
+
+  .workspace {
+    padding: 12px;
+    padding-bottom: calc(86px + env(safe-area-inset-bottom));
+  }
+
+  .surface {
+    padding: 10px;
+  }
+
+  .topbar {
+    align-items: flex-start;
+    margin-bottom: 12px;
+  }
+
   .topbar h1 {
     font-size: 20px;
   }
@@ -700,15 +823,83 @@ progress {
     justify-content: flex-end;
   }
 
+  .search-box,
+  .filter-row select {
+    min-width: 0;
+  }
+
+  .search-box {
+    flex: 1 0 100%;
+  }
+
+  .filter-row select {
+    flex: 1;
+  }
+
+  .item-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   .file-row {
     align-items: stretch;
+    padding: 10px;
+  }
+
+  .item-list .file-row {
+    flex-wrap: wrap;
+  }
+
+  .item-list .file-main {
+    min-width: 180px;
+    min-height: 44px;
+  }
+
+  .file-main {
+    align-items: flex-start;
+  }
+
+  .file-main span {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .file-main small {
+    margin-left: 0;
   }
 
   .row-actions {
+    margin-left: auto;
     flex-shrink: 0;
+  }
+
+  .row-actions .icon-button {
+    width: 38px;
+    height: 38px;
   }
 
   .upload-tray div {
     grid-template-columns: 1fr;
+  }
+
+  .modal-backdrop {
+    padding: 10px;
+  }
+
+  .preview-modal {
+    width: 100%;
+    height: calc(100dvh - 20px);
+  }
+
+  .preview-modal header {
+    align-items: flex-start;
+  }
+
+  .dialog-actions {
+    display: grid;
+    grid-template-columns: 1fr;
+  }
+
+  .bottom-nav {
+    padding-bottom: env(safe-area-inset-bottom);
   }
 }

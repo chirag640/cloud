@@ -20,6 +20,7 @@ export function securityMiddleware(config: AppConfig): RequestHandler[] {
           objectSrc: ["'none'"],
           baseUri: ["'self'"],
           frameAncestors: ["'none'"],
+          upgradeInsecureRequests: null,
         },
       },
       crossOriginEmbedderPolicy: false,
@@ -28,6 +29,25 @@ export function securityMiddleware(config: AppConfig): RequestHandler[] {
     express.json({ limit: "2mb" }),
   ];
 }
+
+/**
+ * Per-route override: allows the response to be embedded in an iframe on the
+ * same origin. Apply this only on preview routes — all other routes keep the
+ * global `frameAncestors: 'none'` policy set by `securityMiddleware`.
+ */
+export function allowSelfFraming(): RequestHandler {
+  return (_request, response, next) => {
+    // Override X-Frame-Options (legacy header)
+    response.setHeader("X-Frame-Options", "SAMEORIGIN");
+    // Override the frame-ancestors directive in CSP
+    response.setHeader(
+      "Content-Security-Policy",
+      "frame-ancestors 'self'",
+    );
+    next();
+  };
+}
+
 
 function corsOptions(config: AppConfig): CorsOptionsDelegate {
   return (request, callback) => {

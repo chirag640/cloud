@@ -22,6 +22,11 @@ export async function createSession(
   );
   const token = randomToken(32);
   const sessionHash = hashSecret(token, config.sessionSecret);
+
+  const networkKind = inferNetworkKind(request.ip);
+  const isTrustedNetwork =
+    networkKind === "loopback" || networkKind === "tailscale";
+
   const activeApprovedSessions = await prisma.session.count({
     where: {
       userId: user.id,
@@ -30,10 +35,17 @@ export async function createSession(
       approvalStatus: "approved",
     },
   });
+
+  // Auto-approve when:
+  //  - the setting is off
+  //  - the request comes from loopback or a Tailscale IP (user-controlled network)
+  //  - there are no other approved sessions (prevents total lockout)
   const approvalStatus =
-    user.requireNewDeviceApproval && activeApprovedSessions > 0
-      ? "pending"
-      : "approved";
+    !user.requireNewDeviceApproval ||
+    isTrustedNetwork ||
+    activeApprovedSessions === 0
+      ? "approved"
+      : "pending";
 
   const session = await prisma.session.create({
     data: {
@@ -42,7 +54,7 @@ export async function createSession(
       deviceName: inferDeviceName(request.header("user-agent")),
       userAgentHash: hashOptionalHeader(request.header("user-agent")),
       ipAddress: sanitizeLogField(request.ip),
-      networkKind: inferNetworkKind(request.ip),
+      networkKind,
       approvalStatus,
       approvedAt: approvalStatus === "approved" ? now : null,
       expiresAt,
@@ -195,6 +207,14 @@ function inferNetworkKind(ipAddress: string | undefined): string {
     ipAddress === "::ffff:127.0.0.1"
   ) {
     return "loopback";
+  }
+
+  // Tailscale uses the CGNAT range 100.64.0.0/10 (100.64.x.x – 100.127.x.x)
+  const tailscaleMatch = /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./u.exec(
+    ipAddress,
+  );
+  if (tailscaleMatch) {
+    return "tailscale";
   }
 
   if (
