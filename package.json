@@ -1,0 +1,35 @@
+{
+  "name": "homevault",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Local-first personal file storage for Windows.",
+  "workspaces": [
+    "apps/backend",
+    "apps/frontend"
+  ],
+  "scripts": {
+    "dev:backend": "npm run dev -w @homevault/backend",
+    "dev:frontend": "npm run dev -w @homevault/frontend",
+    "build": "npm run build -w @homevault/backend",
+    "build:frontend": "npm run build -w @homevault/frontend",
+    "typecheck": "npm run typecheck -w @homevault/backend",
+    "typecheck:frontend": "npm run typecheck -w @homevault/frontend",
+    "lint": "npm run lint -w @homevault/backend",
+    "lint:frontend": "npm run lint -w @homevault/frontend",
+    "test": "npm run test -w @homevault/backend",
+    "test:e2e": "node scripts/run-e2e.mjs",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "db:migrate:local": "npm run db:migrate:local -w @homevault/backend",
+    "prisma:generate": "npm run prisma:generate -w @homevault/backend",
+    "prisma:migrate": "npm run prisma:migrate -w @homevault/backend",
+    "prisma:deploy": "npm run prisma:deploy -w @homevault/backend",
+    "prisma:push": "npm run prisma:push -w @homevault/backend"
+  },
+  "devDependencies": {
+    "prettier": "^3.6.2"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  }
+}
