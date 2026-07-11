@@ -114,6 +114,8 @@ Duplicate responses include existing file location and user choices: keep both o
 
 Folder responses include a string `size` field containing recursive active file bytes below that folder. Dashboard storage byte fields are strings so large NTFS volumes and file collections are not truncated by JavaScript number limits.
 
+`GET /api/v1/files` includes `breadcrumbs`, starting with `{ "id": null, "name": "Files" }` and ending at the requested `parentId`.
+
 `network-info` must return only safe local information, such as local hostname, LAN IPv4 candidates, active port, and network profile hints. It must not return public IP address, secrets, tokens, or full adapter dumps.
 
 ## Backups

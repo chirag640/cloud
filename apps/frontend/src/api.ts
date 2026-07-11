@@ -57,7 +57,13 @@ export interface FileItem {
   updatedAt: string;
 }
 
+export interface Breadcrumb {
+  id: string | null;
+  name: string;
+}
+
 export interface DirectoryContents {
+  breadcrumbs?: Breadcrumb[];
   folders: FolderItem[];
   files: FileItem[];
 }

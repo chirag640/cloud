@@ -29,6 +29,7 @@ import {
 } from "lucide-react";
 import {
   api,
+  type Breadcrumb,
   type DashboardSummary,
   type DirectoryContents,
   type FileItem,
@@ -49,11 +50,6 @@ interface AuthState {
   user: User | null;
   session: Session | null;
   needsSetup: boolean;
-}
-
-interface Breadcrumb {
-  id: string | null;
-  name: string;
 }
 
 export function App(): ReactElement {
@@ -373,6 +369,7 @@ function FilesView({ galleryOnly }: { galleryOnly: boolean }): ReactElement {
       `/api/v1/files?${params.toString()}`,
     );
     setContents(data);
+    if (data.breadcrumbs) setBreadcrumbs(data.breadcrumbs);
   }, [currentParentId, galleryOnly, query, sortBy]);
 
   useEffect(() => {

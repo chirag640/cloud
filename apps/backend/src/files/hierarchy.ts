@@ -8,6 +8,11 @@ export interface ParentContext {
   parentPath: string;
 }
 
+export interface Breadcrumb {
+  id: string | null;
+  name: string;
+}
+
 export function joinLogicalPath(parentPath: string, name: string): string {
   if (parentPath === "/") {
     return `/${name}`;
@@ -71,6 +76,43 @@ export async function getFolderOrThrow(
   }
 
   return folder;
+}
+
+export async function getFolderBreadcrumbs(
+  db: DbClient,
+  ownerId: string,
+  folderId: string | null,
+): Promise<Breadcrumb[]> {
+  const root: Breadcrumb = { id: null, name: "Files" };
+  if (!folderId) return [root];
+
+  const trail: Breadcrumb[] = [];
+  let currentId: string | null = folderId;
+
+  while (currentId) {
+    const folder: Pick<Folder, "id" | "name" | "parentId"> | null =
+      await db.folder.findFirst({
+        where: {
+          id: currentId,
+          ownerId,
+          deletedAt: null,
+        },
+        select: {
+          id: true,
+          name: true,
+          parentId: true,
+        },
+      });
+
+    if (!folder) {
+      throw new AppError(404, "FOLDER_NOT_FOUND", "Folder was not found.");
+    }
+
+    trail.push({ id: folder.id, name: folder.name });
+    currentId = folder.parentId;
+  }
+
+  return [root, ...trail.reverse()];
 }
 
 export async function assertSiblingNameAvailable(

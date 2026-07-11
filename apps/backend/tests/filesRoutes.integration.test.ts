@@ -42,6 +42,9 @@ const fileResponseSchema = z.object({
 
 const listResponseSchema = z.object({
   data: z.object({
+    breadcrumbs: z.array(
+      z.object({ id: z.string().nullable(), name: z.string() }),
+    ),
     folders: z.array(
       z.object({ id: z.string(), name: z.string(), size: z.string() }),
     ),
@@ -207,6 +210,16 @@ describe("file and folder routes", () => {
       .parse(listed.body as unknown)
       .data.folders.find((folder) => folder.id === parentId);
     expect(listedFolder?.size).toBe("42");
+
+    const childList = await agent
+      .get("/api/v1/files")
+      .query({ parentId: childId })
+      .expect(200);
+    expect(
+      listResponseSchema
+        .parse(childList.body as unknown)
+        .data.breadcrumbs.map((crumb) => crumb.name),
+    ).toEqual(["Files", "Projects", "Archive"]);
 
     const detail = await agent.get(`/api/v1/folders/${parentId}`).expect(200);
     expect(

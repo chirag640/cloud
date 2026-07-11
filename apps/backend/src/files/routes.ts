@@ -26,7 +26,11 @@ import {
   renameFolder,
 } from "./folderService.js";
 import { getFolderStatsMap } from "./folderStats.js";
-import { getFolderOrThrow, parseParentId } from "./hierarchy.js";
+import {
+  getFolderBreadcrumbs,
+  getFolderOrThrow,
+  parseParentId,
+} from "./hierarchy.js";
 import { serializeFile, serializeFolder } from "./serializers.js";
 import {
   deleteFileToRecycle,
@@ -87,11 +91,14 @@ export function fileAndFolderRoutes(
         direction: query.direction,
       };
 
-      const contents = await listFolderContents(prisma, user.id, {
-        ...options,
-        ...(query.search ? { search: query.search } : {}),
-        ...(query.fileType ? { fileType: query.fileType } : {}),
-      });
+      const [contents, breadcrumbs] = await Promise.all([
+        listFolderContents(prisma, user.id, {
+          ...options,
+          ...(query.search ? { search: query.search } : {}),
+          ...(query.fileType ? { fileType: query.fileType } : {}),
+        }),
+        getFolderBreadcrumbs(prisma, user.id, options.parentId),
+      ]);
       const folderStats = await getFolderStatsMap(
         prisma,
         user.id,
@@ -99,6 +106,7 @@ export function fileAndFolderRoutes(
       );
 
       sendSuccess(response, request, {
+        breadcrumbs,
         folders: contents.folders.map((folder) =>
           serializeFolder(folder, folderStats.get(folder.id)),
         ),

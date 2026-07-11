@@ -91,7 +91,7 @@ Current phase: Phase 8
 | Authenticated download and ZIP download                 | tested      | `apps/backend/tests/uploadsRecycle.integration.test.ts`                                                                      |
 | Rename, move, copy, delete, restore                     | tested      | Rename/move/copy plus file recycle/restore tested; folder recycle implemented                                                |
 | Recycle bin with retention cleanup                      | tested      | Delete/restore/permanent delete/empty and retention cleanup tested                                                           |
-| Favorites, search, sort, filter, breadcrumbs            | implemented | Favorites/search tested; sort/filter implemented; breadcrumbs pending                                                        |
+| Favorites, search, sort, filter, breadcrumbs            | tested      | Favorites/search tested; sort/filter implemented; breadcrumb API and UI consumption tested                                   |
 | Folder-size calculation                                 | tested      | Recursive folder sizes tested in `apps/backend/tests/filesRoutes.integration.test.ts`                                        |
 | Storage used/free indicators                            | tested      | Dashboard endpoint and UI display active, recycle, used, free, and total storage where available                             |
 | Photo gallery and thumbnails                            | implemented | Thumbnail generation tested; gallery UI implemented                                                                          |
@@ -163,3 +163,4 @@ Backend unit, API integration, filesystem security, path traversal, authenticati
 | 2026-07-11 | Phase 8 post-format verification suite                                                     | passed: typecheck, lint, 44 backend tests, backend/frontend builds, 2 Playwright tests, 0 audit vulnerabilities |
 | 2026-07-11 | Dashboard and recursive folder-size verification suite                                     | passed: typecheck, lint, 47 backend tests, backend/frontend builds, 2 Playwright tests                          |
 | 2026-07-11 | Upload UI verification suite                                                               | passed: frontend typecheck, frontend lint, frontend build, format check, 2 Playwright tests                     |
+| 2026-07-11 | Breadcrumb API verification suite                                                          | passed: backend/frontend typecheck, backend files route test, backend/frontend lint, format check               |

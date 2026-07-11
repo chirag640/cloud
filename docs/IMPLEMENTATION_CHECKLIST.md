@@ -41,7 +41,7 @@ This checklist breaks the project into controlled phases. Items must be updated 
 - [x] Create file metadata list/detail/rename/move/copy flows.
 - [x] Add folder-size calculation.
 - [x] Add search, sort, filter, and favorites.
-- [ ] Add breadcrumb API details.
+- [x] Add breadcrumb API details.
 - [x] Add delete/recycle-bin folder and file flows in Phase 4.
 
 ## Phase 4: Uploads, Downloads, Media, Recycle Bin
