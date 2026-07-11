@@ -33,7 +33,7 @@ export function recycleRoutes(prisma: PrismaClient, config: AppConfig): Router {
       const userId = requireUserId(request);
       const contents = await listRecycleBin(prisma, userId);
       sendSuccess(response, request, {
-        folders: contents.folders.map(serializeFolder),
+        folders: contents.folders.map((folder) => serializeFolder(folder)),
         files: contents.files.map(serializeFile),
       });
     }),

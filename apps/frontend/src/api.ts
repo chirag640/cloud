@@ -35,6 +35,7 @@ export interface FolderItem {
   id: string;
   name: string;
   logicalPath: string;
+  size: string;
   parentId: string | null;
   deletedAt: string | null;
   createdAt: string;
@@ -99,6 +100,50 @@ export interface RemoteAccessStatus {
   privateHttpsUrl: string | null;
   funnelEnabled: false;
   notes: string[];
+}
+
+export interface DashboardSummary {
+  storage: {
+    totalBytes: string | null;
+    freeBytes: string | null;
+    usedBytes: string;
+    activeBytes: string;
+    recycleBinBytes: string;
+  };
+  counts: {
+    files: number;
+    folders: number;
+    photos: number;
+    videos: number;
+    documents: number;
+  };
+  recentUploads: Array<{
+    id: string;
+    originalName: string;
+    status: string;
+    bytesReceived: string;
+    startedAt: string;
+    completedAt: string | null;
+  }>;
+  recentActivity: Array<{
+    id: string;
+    action: string;
+    entityType: string | null;
+    entityId: string | null;
+    outcome: string;
+    createdAt: string;
+  }>;
+  backup: {
+    latest: {
+      id: string;
+      destinationPath: string;
+      backupPath: string;
+      status: string;
+      startedAt: string;
+      completedAt: string | null;
+      verifiedAt: string | null;
+    } | null;
+  };
 }
 
 export interface UploadProgress {

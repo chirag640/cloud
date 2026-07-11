@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { FormEvent, ReactElement, ReactNode } from "react";
+import type { DragEvent, FormEvent, ReactElement, ReactNode } from "react";
 import {
   ArrowLeft,
+  Camera,
   Check,
   Download,
   File,
@@ -28,6 +29,7 @@ import {
 } from "lucide-react";
 import {
   api,
+  type DashboardSummary,
   type DirectoryContents,
   type FileItem,
   type FolderItem,
@@ -355,8 +357,11 @@ function FilesView({ galleryOnly }: { galleryOnly: boolean }): ReactElement {
   const [sortBy, setSortBy] = useState("name");
   const [preview, setPreview] = useState<FileItem | null>(null);
   const [uploads, setUploads] = useState<UploadProgress[]>([]);
+  const [dragActive, setDragActive] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement | null>(null);
+  const cameraInput = useRef<HTMLInputElement | null>(null);
+  const currentUploadAbort = useRef<(() => void) | null>(null);
   const currentParentId = breadcrumbs.at(-1)?.id ?? null;
 
   const refresh = useCallback(async () => {
@@ -385,26 +390,84 @@ function FilesView({ galleryOnly }: { galleryOnly: boolean }): ReactElement {
     await refresh();
   };
 
-  const uploadFiles = async (files: FileList | null): Promise<void> => {
-    if (!files || files.length === 0) return;
+  const uploadFiles = async (
+    selectedFiles: FileList | File[] | null,
+  ): Promise<void> => {
+    const fileArray = Array.from(selectedFiles ?? []);
+
+    if (fileArray.length === 0) return;
+
+    setUploads(
+      fileArray.map((file) => ({
+        filename: file.name,
+        loaded: 0,
+        total: file.size,
+        status: "uploading",
+      })),
+    );
+
     try {
       const task = await api.upload(
-        files,
+        fileArray,
         currentParentId,
         "keep",
         (progress) => {
           setUploads((items) => upsertProgress(items, progress));
         },
       );
+      currentUploadAbort.current = task.abort;
       await task.promise;
       setUploads((items) => items.map((item) => ({ ...item, status: "done" })));
       await refresh();
     } catch (err) {
+      const message = readError(err);
+      const cancelled = message.toLowerCase().includes("cancel");
       setUploads((items) =>
-        items.map((item) => ({ ...item, status: "failed" })),
+        items.map((item) => ({
+          ...item,
+          status: cancelled ? "cancelled" : "failed",
+        })),
       );
-      setError(readError(err));
+      if (!cancelled) {
+        setError(message);
+      }
+    } finally {
+      currentUploadAbort.current = null;
+      if (fileInput.current) fileInput.current.value = "";
+      if (cameraInput.current) cameraInput.current.value = "";
     }
+  };
+
+  const cancelUpload = (): void => {
+    currentUploadAbort.current?.();
+    setUploads((items) =>
+      items.map((item) =>
+        item.status === "uploading" ? { ...item, status: "cancelled" } : item,
+      ),
+    );
+  };
+
+  const handleDragOver = (event: DragEvent<HTMLElement>): void => {
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+    setDragActive(true);
+  };
+
+  const handleDragLeave = (event: DragEvent<HTMLElement>): void => {
+    const relatedTarget = event.relatedTarget;
+
+    if (
+      !(relatedTarget instanceof Node) ||
+      !event.currentTarget.contains(relatedTarget)
+    ) {
+      setDragActive(false);
+    }
+  };
+
+  const handleDrop = (event: DragEvent<HTMLElement>): void => {
+    event.preventDefault();
+    setDragActive(false);
+    void uploadFiles(event.dataTransfer.files);
   };
 
   const removeFile = async (file: FileItem): Promise<void> => {
@@ -424,7 +487,12 @@ function FilesView({ galleryOnly }: { galleryOnly: boolean }): ReactElement {
     : contents.files;
 
   return (
-    <section className="surface">
+    <section
+      className={dragActive ? "surface drop-active" : "surface"}
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
+    >
       <div className="toolbar">
         <div className="breadcrumb">
           {breadcrumbs.length > 1 ? (
@@ -471,11 +539,26 @@ function FilesView({ galleryOnly }: { galleryOnly: boolean }): ReactElement {
           >
             <Upload size={18} />
           </button>
+          <button
+            className="icon-button"
+            onClick={() => cameraInput.current?.click()}
+            title="Camera upload"
+          >
+            <Camera size={18} />
+          </button>
           <input
             ref={fileInput}
             type="file"
             multiple
             accept={galleryOnly ? "image/*" : undefined}
+            onChange={(event) => void uploadFiles(event.target.files)}
+            hidden
+          />
+          <input
+            ref={cameraInput}
+            type="file"
+            accept="image/*"
+            capture="environment"
             onChange={(event) => void uploadFiles(event.target.files)}
             hidden
           />
@@ -516,6 +599,14 @@ function FilesView({ galleryOnly }: { galleryOnly: boolean }): ReactElement {
               <span>{upload.filename}</span>
               <progress max={upload.total || 1} value={upload.loaded} />
               <small>{upload.status}</small>
+              <button
+                className="icon-button"
+                onClick={cancelUpload}
+                disabled={upload.status !== "uploading"}
+                title="Cancel upload"
+              >
+                <X size={16} />
+              </button>
             </div>
           ))}
         </div>
@@ -533,6 +624,7 @@ function FilesView({ galleryOnly }: { galleryOnly: boolean }): ReactElement {
               >
                 <Folder size={22} />
                 <span>{folder.name}</span>
+                <small>{formatBytes(folder.size)}</small>
               </button>
             ))
           : null}
@@ -727,54 +819,67 @@ function Dashboard(): ReactElement {
   const [health, setHealth] = useState<SystemHealth | null>(null);
   const [network, setNetwork] = useState<NetworkInfo | null>(null);
   const [remote, setRemote] = useState<RemoteAccessStatus | null>(null);
-  const [root, setRoot] = useState<DirectoryContents>({
-    folders: [],
-    files: [],
-  });
+  const [dashboard, setDashboard] = useState<DashboardSummary | null>(null);
 
   const refresh = useCallback(async () => {
-    const [healthData, networkData, remoteData, rootData] = await Promise.all([
-      api.get<SystemHealth>("/api/v1/system/health"),
-      api.get<NetworkInfo>("/api/v1/system/network-info"),
-      api.get<RemoteAccessStatus>("/api/v1/system/remote-access"),
-      api.get<DirectoryContents>("/api/v1/files"),
-    ]);
+    const [healthData, networkData, remoteData, dashboardData] =
+      await Promise.all([
+        api.get<SystemHealth>("/api/v1/system/health"),
+        api.get<NetworkInfo>("/api/v1/system/network-info"),
+        api.get<RemoteAccessStatus>("/api/v1/system/remote-access"),
+        api.get<DashboardSummary>("/api/v1/dashboard"),
+      ]);
     setHealth(healthData);
     setNetwork(networkData);
     setRemote(remoteData);
-    setRoot(rootData);
+    setDashboard(dashboardData);
   }, []);
 
   useEffect(() => {
     refresh().catch(() => undefined);
   }, [refresh]);
 
-  const used = root.files.reduce((sum, file) => sum + Number(file.size), 0);
-  const photos = root.files.filter((file) =>
-    file.mimeType.startsWith("image/"),
-  ).length;
-
   return (
     <section className="dashboard-grid">
       <Metric
         icon={<HardDrive size={20} />}
         label="Files"
-        value={String(root.files.length)}
+        value={String(dashboard?.counts.files ?? 0)}
       />
       <Metric
         icon={<Folder size={20} />}
         label="Folders"
-        value={String(root.folders.length)}
+        value={String(dashboard?.counts.folders ?? 0)}
       />
       <Metric
         icon={<Image size={20} />}
         label="Photos"
-        value={String(photos)}
+        value={String(dashboard?.counts.photos ?? 0)}
+      />
+      <Metric
+        icon={<File size={20} />}
+        label="Documents"
+        value={String(dashboard?.counts.documents ?? 0)}
       />
       <Metric
         icon={<Upload size={20} />}
-        label="Used"
-        value={formatBytes(String(used))}
+        label="Used storage"
+        value={formatBytes(dashboard?.storage.usedBytes ?? "0")}
+      />
+      <Metric
+        icon={<Recycle size={20} />}
+        label="Recycle bin"
+        value={formatBytes(dashboard?.storage.recycleBinBytes ?? "0")}
+      />
+      <Metric
+        icon={<HardDrive size={20} />}
+        label="Free"
+        value={formatBytes(dashboard?.storage.freeBytes ?? "0")}
+      />
+      <Metric
+        icon={<Image size={20} />}
+        label="Videos"
+        value={String(dashboard?.counts.videos ?? 0)}
       />
       <StatusBand
         title="Storage"
@@ -796,7 +901,65 @@ function Dashboard(): ReactElement {
             : "Disabled"
         }
       />
+      <ActivityPanel
+        title="Recent uploads"
+        rows={
+          dashboard?.recentUploads.map((upload) => ({
+            id: upload.id,
+            label: upload.originalName,
+            detail: `${upload.status} · ${formatBytes(upload.bytesReceived)}`,
+          })) ?? []
+        }
+        empty="No uploads yet"
+      />
+      <ActivityPanel
+        title="Recent activity"
+        rows={
+          dashboard?.recentActivity.map((activity) => ({
+            id: activity.id,
+            label: activity.action,
+            detail: activity.outcome,
+          })) ?? []
+        }
+        empty="No activity yet"
+      />
+      <StatusBand
+        title="Latest backup"
+        value={
+          dashboard?.backup.latest
+            ? dashboard.backup.latest.status
+            : "No backup recorded"
+        }
+      />
     </section>
+  );
+}
+
+function ActivityPanel({
+  title,
+  rows,
+  empty,
+}: {
+  title: string;
+  rows: Array<{ id: string; label: string; detail: string }>;
+  empty: string;
+}): ReactElement {
+  return (
+    <div className="surface activity-panel">
+      <h2>{title}</h2>
+      <div className="activity-list">
+        {rows.length > 0 ? (
+          rows.map((row) => (
+            <div key={row.id} className="activity-row">
+              <span>{row.label}</span>
+              <small>{row.detail}</small>
+            </div>
+          ))
+        ) : (
+          <small>{empty}</small>
+        )}
+      </div>
+    </div>
   );
 }
 

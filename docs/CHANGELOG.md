@@ -9,6 +9,9 @@
 - Completed the Phase 4 backend reliability/media remainder with upload disk-space checks, startup abandoned partial cleanup, recycle-bin retention cleanup, async thumbnail generation, authenticated thumbnail streaming, and realpath validation before file reads.
 - Implemented Phase 5 responsive React/Vite frontend with first-run setup/login, file browser, gallery/previews, recycle bin, dashboard remote-access health, session listing/logout, mobile bottom navigation, desktop sidebar, and dark/light/system theme.
 - Implemented Phase 6 Windows PowerShell scripts for setup, start/stop, scheduled task install/uninstall, Private-profile firewall and LAN relay, backup/restore/verify, and Tailscale Serve remote access.
+- Added recursive folder-size calculation to file/folder API responses and frontend folder rows.
+- Added authenticated `/api/v1/dashboard` metrics for storage, active/recycle usage, file/folder/media counts, recent uploads, recent activity, and latest backup status.
+- Added browser drag/drop upload, upload progress/cancel controls, and phone camera upload picker support.
 - Implemented Phase 7 backend unit, API integration, filesystem security, auth, duplicate upload, recycle-bin, disk-full simulation, backup verification, and Windows-path tests.
 - Added Playwright E2E coverage with a custom Windows-safe local test server runner for desktop first-run/upload and mobile dashboard/navigation checks.
 - Added local `.env` loading for production Node startup and the local migration runner.

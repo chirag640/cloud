@@ -83,20 +83,21 @@ Current phase: Phase 8
 
 ## File, Media, Recycle Bin, and Backup Requirements
 
-| Requirement                                             | Status      | Evidence                                                                      |
-| ------------------------------------------------------- | ----------- | ----------------------------------------------------------------------------- |
-| Folder create/list/get/rename/move/copy                 | tested      | `apps/backend/tests/filesRoutes.integration.test.ts`                          |
-| Single and multiple file upload                         | tested      | Streaming multipart route and integration test                                |
-| Drag-and-drop upload with progress and practical cancel | pending     | Upload progress implemented; drag/drop and cancel UI pending                  |
-| Authenticated download and ZIP download                 | tested      | `apps/backend/tests/uploadsRecycle.integration.test.ts`                       |
-| Rename, move, copy, delete, restore                     | tested      | Rename/move/copy plus file recycle/restore tested; folder recycle implemented |
-| Recycle bin with retention cleanup                      | tested      | Delete/restore/permanent delete/empty and retention cleanup tested            |
-| Favorites, search, sort, filter, breadcrumbs            | implemented | Favorites/search tested; sort/filter implemented; breadcrumbs pending         |
-| Storage used/free indicators                            | implemented | Dashboard UI displays system storage data where available                     |
-| Photo gallery and thumbnails                            | implemented | Thumbnail generation tested; gallery UI implemented                           |
-| Video, audio, PDF, text previews                        | implemented | Preview route implemented; text preview tested                                |
-| SHA-256 duplicate warning with keep/cancel              | tested      | Duplicate check and duplicate cancel tested                                   |
-| Backup, restore, verify PowerShell scripts              | implemented | `scripts/backup.ps1`, `scripts/restore.ps1`, `scripts/verify-backup.ps1`      |
+| Requirement                                             | Status      | Evidence                                                                                                                     |
+| ------------------------------------------------------- | ----------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| Folder create/list/get/rename/move/copy                 | tested      | `apps/backend/tests/filesRoutes.integration.test.ts`                                                                         |
+| Single and multiple file upload                         | tested      | Streaming multipart route and integration test                                                                               |
+| Drag-and-drop upload with progress and practical cancel | implemented | Browser drag/drop, progress tray, camera picker, and active XHR abort control implemented; cancellation-specific E2E pending |
+| Authenticated download and ZIP download                 | tested      | `apps/backend/tests/uploadsRecycle.integration.test.ts`                                                                      |
+| Rename, move, copy, delete, restore                     | tested      | Rename/move/copy plus file recycle/restore tested; folder recycle implemented                                                |
+| Recycle bin with retention cleanup                      | tested      | Delete/restore/permanent delete/empty and retention cleanup tested                                                           |
+| Favorites, search, sort, filter, breadcrumbs            | implemented | Favorites/search tested; sort/filter implemented; breadcrumbs pending                                                        |
+| Folder-size calculation                                 | tested      | Recursive folder sizes tested in `apps/backend/tests/filesRoutes.integration.test.ts`                                        |
+| Storage used/free indicators                            | tested      | Dashboard endpoint and UI display active, recycle, used, free, and total storage where available                             |
+| Photo gallery and thumbnails                            | implemented | Thumbnail generation tested; gallery UI implemented                                                                          |
+| Video, audio, PDF, text previews                        | implemented | Preview route implemented; text preview tested                                                                               |
+| SHA-256 duplicate warning with keep/cancel              | tested      | Duplicate check and duplicate cancel tested                                                                                  |
+| Backup, restore, verify PowerShell scripts              | implemented | `scripts/backup.ps1`, `scripts/restore.ps1`, `scripts/verify-backup.ps1`                                                     |
 
 ## Security and Reliability Requirements
 
@@ -120,7 +121,7 @@ Current phase: Phase 8
 
 ## Testing Requirements
 
-Backend unit, API integration, filesystem security, path traversal, authentication, authorization, upload cleanup, duplicate upload, recycle-bin, restore collision, disk-full simulation, backup verification, and Windows-path tests are implemented and passing. Playwright browser tests cover first-run setup, upload workflow, desktop layout, and mobile bottom navigation/dashboard rendering. Admin-level PowerShell behavior verification and a full manual Windows upload/download/restart workflow remain pending Phase 8.
+Backend unit, API integration, filesystem security, path traversal, authentication, authorization, upload cleanup, duplicate upload, recycle-bin, dashboard metrics, restore collision, disk-full simulation, backup verification, and Windows-path tests are implemented and passing. Playwright browser tests cover first-run setup, upload workflow, desktop layout, and mobile bottom navigation/dashboard rendering. Admin-level PowerShell behavior verification and a full manual Windows upload/download/restart workflow remain pending Phase 8.
 
 ## Verification Log
 
@@ -160,3 +161,5 @@ Backend unit, API integration, filesystem security, path traversal, authenticati
 | 2026-07-11 | `npm.cmd run format`                                                                       | passed, formatted workspace                                                                                     |
 | 2026-07-11 | `npm.cmd run format:check`                                                                 | passed                                                                                                          |
 | 2026-07-11 | Phase 8 post-format verification suite                                                     | passed: typecheck, lint, 44 backend tests, backend/frontend builds, 2 Playwright tests, 0 audit vulnerabilities |
+| 2026-07-11 | Dashboard and recursive folder-size verification suite                                     | passed: typecheck, lint, 47 backend tests, backend/frontend builds, 2 Playwright tests                          |
+| 2026-07-11 | Upload UI verification suite                                                               | passed: frontend typecheck, frontend lint, frontend build, format check, 2 Playwright tests                     |

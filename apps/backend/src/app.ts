@@ -12,6 +12,7 @@ import { fileAndFolderRoutes } from "./files/routes.js";
 import { uploadRoutes } from "./uploads/routes.js";
 import { downloadRoutes } from "./downloads/routes.js";
 import { recycleRoutes } from "./recycle/routes.js";
+import { dashboardRoutes } from "./dashboard/routes.js";
 import { contextMiddleware } from "./middleware/context.js";
 import { csrfProtection } from "./security/csrf.js";
 import { securityMiddleware } from "./security/http.js";
@@ -65,6 +66,7 @@ export function createApp(
   app.use("/api/v1", uploadRoutes(prisma, config));
   app.use("/api/v1", downloadRoutes(prisma, config));
   app.use("/api/v1", recycleRoutes(prisma, config));
+  app.use("/api/v1/dashboard", dashboardRoutes(prisma, config));
   app.use("/api/v1/system", systemRoutes(prisma, config));
   app.get("/api/system/network-info", (request, response) => {
     sendSuccess(response, request, getSafeNetworkInfo(config.port));

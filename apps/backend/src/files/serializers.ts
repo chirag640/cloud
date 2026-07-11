@@ -1,10 +1,12 @@
 import type { FileEntry, Folder, Session } from "@prisma/client";
+import type { FolderStats } from "./folderStats.js";
 
-export function serializeFolder(folder: Folder): object {
+export function serializeFolder(folder: Folder, stats?: FolderStats): object {
   return {
     id: folder.id,
     name: folder.name,
     logicalPath: folder.logicalPath,
+    size: (stats?.sizeBytes ?? 0n).toString(),
     parentId: folder.parentId,
     originalParentId: folder.originalParentId,
     ownerId: folder.ownerId,

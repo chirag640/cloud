@@ -25,6 +25,7 @@ import {
   moveFolder,
   renameFolder,
 } from "./folderService.js";
+import { getFolderStatsMap } from "./folderStats.js";
 import { getFolderOrThrow, parseParentId } from "./hierarchy.js";
 import { serializeFile, serializeFolder } from "./serializers.js";
 import {
@@ -91,9 +92,16 @@ export function fileAndFolderRoutes(
         ...(query.search ? { search: query.search } : {}),
         ...(query.fileType ? { fileType: query.fileType } : {}),
       });
+      const folderStats = await getFolderStatsMap(
+        prisma,
+        user.id,
+        contents.folders,
+      );
 
       sendSuccess(response, request, {
-        folders: contents.folders.map(serializeFolder),
+        folders: contents.folders.map((folder) =>
+          serializeFolder(folder, folderStats.get(folder.id)),
+        ),
         files: contents.files.map(serializeFile),
       });
     }),
@@ -204,7 +212,10 @@ export function fileAndFolderRoutes(
         user.id,
         requireParam(request.params.id),
       );
-      sendSuccess(response, request, { folder: serializeFolder(folder) });
+      const folderStats = await getFolderStatsMap(prisma, user.id, [folder]);
+      sendSuccess(response, request, {
+        folder: serializeFolder(folder, folderStats.get(folder.id)),
+      });
     }),
   );
 
@@ -281,7 +292,7 @@ export function fileAndFolderRoutes(
       const query = searchSchema.parse(request.query);
       const results = await searchFilesAndFolders(prisma, user.id, query.q);
       sendSuccess(response, request, {
-        folders: results.folders.map(serializeFolder),
+        folders: results.folders.map((folder) => serializeFolder(folder)),
         files: results.files.map(serializeFile),
       });
     }),

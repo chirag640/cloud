@@ -39,7 +39,7 @@ This checklist breaks the project into controlled phases. Items must be updated 
 - [x] Create storage directory verifier.
 - [x] Create folder create/read/rename/move/copy flows.
 - [x] Create file metadata list/detail/rename/move/copy flows.
-- [ ] Add folder-size calculation.
+- [x] Add folder-size calculation.
 - [x] Add search, sort, filter, and favorites.
 - [ ] Add breadcrumb API details.
 - [x] Add delete/recycle-bin folder and file flows in Phase 4.
@@ -64,10 +64,10 @@ This checklist breaks the project into controlled phases. Items must be updated 
 - [ ] First-run setup, login, password change.
 - [x] File browser with grid/list layouts.
 - [x] Mobile bottom navigation and desktop sidebar.
-- [ ] Upload tray with progress and cancel.
-- [ ] Camera/file picker support.
+- [x] Upload tray with progress and cancel.
+- [x] Camera/file picker support.
 - [x] Gallery and previews.
-- [ ] Dashboard with storage, activity, backup, and remote-access health.
+- [x] Dashboard with storage, activity, backup, and remote-access health.
 - [ ] Settings for sessions, approval, theme, backup status.
 - [x] Dark/light/system theme.
 

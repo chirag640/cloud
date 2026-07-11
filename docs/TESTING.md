@@ -60,7 +60,7 @@ No feature may be marked `tested` until an automated test or direct manual verif
 
 As of 2026-07-11:
 
-- `npm.cmd test` passed 44 backend tests across 10 test files.
+- `npm.cmd test` passed 47 backend tests across 11 test files.
 - `npm.cmd run test:e2e` passed 2 Playwright tests covering desktop first-run/upload and mobile dashboard/navigation.
 - `npm.cmd run format` and `npm.cmd run format:check` passed.
 - `npm.cmd run typecheck`, `npm.cmd run lint`, `npm.cmd run build`, `npm.cmd run typecheck:frontend`, `npm.cmd run lint:frontend`, and `npm.cmd run build:frontend` passed.

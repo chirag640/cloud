@@ -26,6 +26,7 @@ const folderResponseSchema = z.object({
       id: z.string(),
       name: z.string(),
       logicalPath: z.string(),
+      size: z.string(),
     }),
   }),
 });
@@ -41,7 +42,9 @@ const fileResponseSchema = z.object({
 
 const listResponseSchema = z.object({
   data: z.object({
-    folders: z.array(z.object({ id: z.string(), name: z.string() })),
+    folders: z.array(
+      z.object({ id: z.string(), name: z.string(), size: z.string() }),
+    ),
   }),
 });
 
@@ -151,6 +154,64 @@ describe("file and folder routes", () => {
       .set("x-csrf-token", csrfToken)
       .send({ targetParentId: childBody.data.folder.id })
       .expect(400);
+  });
+
+  it("returns recursive folder sizes in list and detail responses", async () => {
+    const parent = await agent
+      .post("/api/v1/folders")
+      .set("x-csrf-token", csrfToken)
+      .send({ name: "Projects" })
+      .expect(201);
+    const parentId = folderResponseSchema.parse(parent.body as unknown).data
+      .folder.id;
+
+    const child = await agent
+      .post("/api/v1/folders")
+      .set("x-csrf-token", csrfToken)
+      .send({ name: "Archive", parentId })
+      .expect(201);
+    const childId = folderResponseSchema.parse(child.body as unknown).data
+      .folder.id;
+
+    await server.prisma.fileEntry.createMany({
+      data: [
+        {
+          internalName: "folder-size-root.txt",
+          originalName: "root.txt",
+          logicalPath: "/Projects/root.txt",
+          physicalRelativePath: "seed/root.txt",
+          mimeType: "text/plain",
+          extension: ".txt",
+          size: 12n,
+          sha256: "b".repeat(64),
+          parentId,
+          ownerId: userId,
+        },
+        {
+          internalName: "folder-size-child.txt",
+          originalName: "child.txt",
+          logicalPath: "/Projects/Archive/child.txt",
+          physicalRelativePath: "seed/child.txt",
+          mimeType: "text/plain",
+          extension: ".txt",
+          size: 30n,
+          sha256: "c".repeat(64),
+          parentId: childId,
+          ownerId: userId,
+        },
+      ],
+    });
+
+    const listed = await agent.get("/api/v1/files").expect(200);
+    const listedFolder = listResponseSchema
+      .parse(listed.body as unknown)
+      .data.folders.find((folder) => folder.id === parentId);
+    expect(listedFolder?.size).toBe("42");
+
+    const detail = await agent.get(`/api/v1/folders/${parentId}`).expect(200);
+    expect(
+      folderResponseSchema.parse(detail.body as unknown).data.folder.size,
+    ).toBe("42");
   });
 
   it("renames, moves, and copies file metadata with a physical file copy", async () => {

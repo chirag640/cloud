@@ -10,7 +10,7 @@ test.describe.serial("HomeVault browser smoke", () => {
     await openAuthenticated(page);
 
     await expect(page.getByRole("heading", { name: "Files" })).toBeVisible();
-    await page.locator('input[type="file"]').setInputFiles({
+    await page.locator('input[type="file"][multiple]').setInputFiles({
       name: "playwright-note.txt",
       mimeType: "text/plain",
       buffer: Buffer.from("hello from playwright", "utf8"),
@@ -33,7 +33,7 @@ test.describe.serial("HomeVault browser smoke", () => {
     await expect(
       page.getByRole("heading", { name: "Dashboard" }),
     ).toBeVisible();
-    await expect(page.getByText("Storage")).toBeVisible();
+    await expect(page.getByText("Storage", { exact: true })).toBeVisible();
   });
 });
 
