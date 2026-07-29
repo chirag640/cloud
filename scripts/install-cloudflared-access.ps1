@@ -3,27 +3,44 @@ $ErrorActionPreference = 'Stop'
 
 . "$PSScriptRoot\_homevault.ps1"
 
-$projectRoot = Get-HomeVaultProjectRoot
-$envValues = Read-HomeVaultEnv -ProjectRoot $projectRoot
-$port = [int]$envValues['PORT']
+$installDir = Join-Path $env:LOCALAPPDATA 'homevault\cloudflared'
+$installPath = Join-Path $installDir 'cloudflared.exe'
+$downloadUrl = 'https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe'
 
-Write-HomeVaultSection 'Cloudflare Tunnel Access Check'
+Write-HomeVaultSection 'Cloudflare Tunnel Installer'
 
-if (-not (Test-CloudflaredInstalled)) {
-  Write-Host 'Cloudflare Tunnel (cloudflared.exe) is not installed or not on PATH.'
-  Write-Host 'Download cloudflared from: https://github.com/cloudflare/cloudflared/releases'
-  Write-Host 'Place cloudflared.exe in C:\Program Files\cloudflared\ or add it to PATH.'
-  exit 1
+if (Test-CloudflaredInstalled) {
+  $existing = Get-CloudflaredExe
+  Write-Host "cloudflared is already installed at: $existing"
+  Write-Host 'Nothing to do.'
+  exit 0
 }
 
-Write-Host 'Cloudflare Tunnel CLI detected.'
-
-if (-not (Test-HomeVaultLocalHealth -Port $port)) {
-  throw "HomeVault is not reachable at http://127.0.0.1:$port. Start HomeVault first."
-}
-Write-Host "HomeVault is running on 127.0.0.1:$port."
-
+Write-Host 'cloudflared not found. Downloading from Cloudflare GitHub releases...'
+Write-Host "  URL  : $downloadUrl"
+Write-Host "  Dest : $installPath"
 Write-Host ''
-Write-Host 'Ready. Enable secure remote access with:'
+
+if (-not (Test-Path -LiteralPath $installDir)) {
+  New-Item -ItemType Directory -Path $installDir -Force | Out-Null
+}
+
+$webClient = [System.Net.WebClient]::new()
+try {
+  $webClient.DownloadFile($downloadUrl, $installPath)
+} finally {
+  $webClient.Dispose()
+}
+
+if (-not (Test-Path -LiteralPath $installPath)) {
+  throw 'Download failed: cloudflared.exe was not created.'
+}
+
+$version = & $installPath --version 2>&1
+Write-Host "Downloaded: $version"
+Write-Host ''
+Write-Host 'cloudflared installed successfully.'
+Write-Host "Location: $installPath"
+Write-Host ''
+Write-Host 'Enable secure remote access with:'
 Write-Host '  .\scripts\enable-remote-access.ps1'
-Write-Host ''

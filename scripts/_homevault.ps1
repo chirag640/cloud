@@ -182,7 +182,9 @@ function Get-CloudflaredExe {
     'C:\Program Files\cloudflared\cloudflared.exe',
     'C:\Program Files (x86)\cloudflared\cloudflared.exe',
     (Join-Path $env:USERPROFILE 'cloudflared.exe'),
-    (Join-Path $env:LOCALAPPDATA 'bin\cloudflared.exe')
+    (Join-Path $env:LOCALAPPDATA 'bin\cloudflared.exe'),
+    # HomeVault-managed auto-install location
+    (Join-Path $env:LOCALAPPDATA 'homevault\cloudflared\cloudflared.exe')
   )
   foreach ($candidate in $candidates) {
     if (Test-Path -LiteralPath $candidate) {

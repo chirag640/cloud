@@ -15,7 +15,16 @@ if ($port -ne 5050) {
 }
 
 if (-not (Test-CloudflaredInstalled)) {
-  throw 'Cloudflare Tunnel (cloudflared.exe) is not installed or not on PATH. Download from https://github.com/cloudflare/cloudflared/releases'
+  Write-Host 'cloudflared not found. Running installer to download it automatically...'
+  Write-Host ''
+  & "$PSScriptRoot\install-cloudflared-access.ps1"
+  if ($LASTEXITCODE -ne 0) {
+    throw 'cloudflared installation failed. See output above.'
+  }
+  # Re-check after install
+  if (-not (Test-CloudflaredInstalled)) {
+    throw 'cloudflared still not found after install. Check the error above.'
+  }
 }
 
 if (-not (Test-HomeVaultLocalHealth -Port $port)) {
@@ -37,14 +46,19 @@ Get-Process -Name 'cloudflared' -ErrorAction SilentlyContinue | Stop-Process -Fo
 # Start cloudflared background process
 $process = Start-Process -FilePath $cloudflaredExe -ArgumentList "tunnel", "--url", "http://127.0.0.1:$port" -RedirectStandardError $logFile -PassThru -NoNewWindow
 
-Start-Sleep -Seconds 3
+Write-Host 'Waiting for Cloudflare to establish a tunnel (up to 20s)...'
 
 $tunnelUrl = $null
-if (Test-Path -LiteralPath $logFile) {
-  $logContent = Get-Content -LiteralPath $logFile -Raw -ErrorAction SilentlyContinue
-  $match = [regex]::Match($logContent, 'https://[a-zA-Z0-9-]+\.trycloudflare\.com')
-  if ($match.Success) {
-    $tunnelUrl = $match.Value
+$deadline = (Get-Date).AddSeconds(20)
+while ((Get-Date) -lt $deadline) {
+  Start-Sleep -Seconds 2
+  if (Test-Path -LiteralPath $logFile) {
+    $logContent = Get-Content -LiteralPath $logFile -Raw -ErrorAction SilentlyContinue
+    $match = [regex]::Match($logContent, 'https://[a-zA-Z0-9-]+\.trycloudflare\.com')
+    if ($match.Success) {
+      $tunnelUrl = $match.Value
+      break
+    }
   }
 }
 
@@ -55,6 +69,5 @@ if ($tunnelUrl) {
   Write-Host 'Open this link on your iPhone, Android, or any device anywhere in the world!'
 } else {
   Write-Host "Tunnel process started (PID: $($process.Id)). Log file: $logFile"
-  Write-Host 'Check log file or run .\scripts\remote-access-status.ps1 for the URL.'
+  Write-Host 'URL not yet visible — run .\scripts\remote-access-status.ps1 in a few seconds for the URL.'
 }
-
