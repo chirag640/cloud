@@ -1,75 +1,68 @@
 import { execFile } from "node:child_process";
+import fs from "node:fs/promises";
 import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
 
 export interface RemoteAccessStatus {
   checkedAt: string;
-  tailscaleInstalled: boolean;
-  tailnetConnected: boolean | null;
-  serveEnabled: boolean | null;
-  privateHttpsUrl: string | null;
-  funnelEnabled: false;
+  cloudflaredInstalled: boolean;
+  tunnelRunning: boolean;
+  publicHttpsUrl: string | null;
   notes: string[];
 }
 
 export async function getRemoteAccessStatus(): Promise<RemoteAccessStatus> {
   const checkedAt = new Date().toISOString();
-  const version = await runTailscale(["version"]);
+  const version = await runCloudflared(["--version"]);
 
   if (!version.ok) {
     return {
       checkedAt,
-      tailscaleInstalled: false,
-      tailnetConnected: null,
-      serveEnabled: null,
-      privateHttpsUrl: null,
-      funnelEnabled: false,
-      notes: ["Tailscale CLI was not found or did not respond."],
+      cloudflaredInstalled: false,
+      tunnelRunning: false,
+      publicHttpsUrl: null,
+      notes: ["Cloudflare Tunnel CLI (cloudflared) was not found."],
     };
   }
 
-  const status = await runTailscale(["status", "--json"]);
-  const serveStatus = await runTailscale(["serve", "status", "--json"]);
+  const running = await isCloudflaredProcessRunning();
+  let publicHttpsUrl: string | null = null;
   const notes: string[] = [];
-  let tailnetConnected: boolean | null = null;
-  let serveEnabled: boolean | null = null;
-  let privateHttpsUrl: string | null = null;
 
-  if (status.ok) {
-    tailnetConnected =
-      status.stdout.includes('"BackendState":"Running"') ||
-      status.stdout.includes('"BackendState": "Running"');
-  } else {
-    notes.push("Could not read Tailscale connection status.");
+  try {
+    const logPath = "D:\\PersonalServer\\logs\\cloudflared.log";
+    const logContent = await fs.readFile(logPath, "utf-8");
+    const match = /https:\/\/[a-zA-Z0-9-]+\.trycloudflare\.com/u.exec(
+      logContent,
+    );
+    if (match) {
+      publicHttpsUrl = match[0];
+    }
+  } catch {
+    // Log file may not exist yet
   }
 
-  if (serveStatus.ok) {
-    serveEnabled = serveStatus.stdout.includes("5050");
-    privateHttpsUrl = extractFirstHttpsUrl(serveStatus.stdout);
-  } else {
-    serveEnabled = false;
+  if (!running) {
     notes.push(
-      "Tailscale Serve is not configured for HomeVault or status could not be read.",
+      "Cloudflare Tunnel is not running. Run .\\scripts\\enable-remote-access.ps1 to start.",
     );
   }
 
   return {
     checkedAt,
-    tailscaleInstalled: true,
-    tailnetConnected,
-    serveEnabled,
-    privateHttpsUrl,
-    funnelEnabled: false,
+    cloudflaredInstalled: true,
+    tunnelRunning: running,
+    publicHttpsUrl,
     notes,
   };
 }
 
-async function runTailscale(
+async function runCloudflared(
   args: string[],
 ): Promise<{ ok: true; stdout: string } | { ok: false; error: string }> {
   try {
-    const result = await execFileAsync("tailscale", args, {
+    const result = await execFileAsync("cloudflared", args, {
       timeout: 2500,
       windowsHide: true,
     });
@@ -81,12 +74,20 @@ async function runTailscale(
       error:
         error instanceof Error
           ? error.message
-          : "Unknown Tailscale command error.",
+          : "Unknown Cloudflare Tunnel command error.",
     };
   }
 }
 
-function extractFirstHttpsUrl(value: string): string | null {
-  const match = /https:\/\/[^\s"'<>]+/u.exec(value);
-  return match?.[0] ?? null;
+async function isCloudflaredProcessRunning(): Promise<boolean> {
+  try {
+    const { stdout } = await execFileAsync("tasklist", [
+      "/FI",
+      "IMAGENAME eq cloudflared.exe",
+      "/NH",
+    ]);
+    return stdout.includes("cloudflared.exe");
+  } catch {
+    return false;
+  }
 }

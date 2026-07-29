@@ -49,6 +49,16 @@ Use:
 .\scripts\start.ps1
 ```
 
+## Browser Shows Old Behavior
+
+If the frontend was rebuilt but the browser still shows an older UI:
+
+1. Restart the HomeVault backend so it serves the newest `apps/frontend/dist` bundle.
+2. Hard-refresh the browser tab with `Ctrl+F5`.
+3. If the old hashed asset is still loaded, clear site data for `http://127.0.0.1:5050` or the current HomeVault URL, then sign in again.
+
+The current production bundle filename changes after each frontend build, so seeing an older `assets/index-*.js` in DevTools usually means the browser or backend is still serving stale files.
+
 ## Storage Partition Disconnected
 
 Reconnect the storage drive or partition. HomeVault must report storage unavailable rather than deleting metadata or pretending files are gone.

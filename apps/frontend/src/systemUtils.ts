@@ -1,17 +1,14 @@
-import type { RemoteAccessStatus } from "./api";
+export interface CloudflaredRemoteAccess {
+  cloudflaredInstalled?: boolean;
+  tunnelRunning?: boolean;
+  publicHttpsUrl?: string | null;
+}
 
 export function remoteAccessLabel(
-  remote: Pick<
-    RemoteAccessStatus,
-    | "tailscaleInstalled"
-    | "tailnetConnected"
-    | "serveEnabled"
-    | "privateHttpsUrl"
-  > | null,
+  remote: CloudflaredRemoteAccess | null,
 ): string {
   if (!remote) return "Checking";
-  if (!remote.tailscaleInstalled) return "Install Tailscale";
-  if (remote.tailnetConnected === false) return "Sign in to Tailscale";
-  if (remote.serveEnabled) return remote.privateHttpsUrl ?? "Enabled";
+  if (remote.cloudflaredInstalled === false) return "Install cloudflared";
+  if (remote.tunnelRunning) return remote.publicHttpsUrl ?? "Tunnel Active";
   return "Run enable script";
 }

@@ -172,6 +172,31 @@ function Get-HomeVaultLanRelayConfigPath {
   return Join-Path (Join-Path $EnvValues['DATA_ROOT'] 'config') $script:HomeVaultLanRelayConfigName
 }
 
+function Get-CloudflaredExe {
+  $fromPath = Get-Command cloudflared -ErrorAction SilentlyContinue
+  if ($fromPath) {
+    return $fromPath.Source
+  }
+
+  $candidates = @(
+    'C:\Program Files\cloudflared\cloudflared.exe',
+    'C:\Program Files (x86)\cloudflared\cloudflared.exe',
+    (Join-Path $env:USERPROFILE 'cloudflared.exe'),
+    (Join-Path $env:LOCALAPPDATA 'bin\cloudflared.exe')
+  )
+  foreach ($candidate in $candidates) {
+    if (Test-Path -LiteralPath $candidate) {
+      return $candidate
+    }
+  }
+
+  return $null
+}
+
+function Test-CloudflaredInstalled {
+  return $null -ne (Get-CloudflaredExe)
+}
+
 function Get-TailscaleExe {
   # Prefer PATH; fall back to the standard Windows install location.
   $fromPath = Get-Command tailscale -ErrorAction SilentlyContinue

@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Replaced Tailscale Serve remote access with Cloudflare Tunnel (`cloudflared`). Scripts `enable-remote-access.ps1`, `disable-remote-access.ps1`, `remote-access-status.ps1`, and `install-cloudflared-access.ps1` updated. Backend `remoteAccess.ts` and frontend `systemUtils.ts`/`api.ts` updated for new status fields.
+- Removed all agent-internal planning and tracking documents from the repository (`docs/AUTONOMOUS_IMPROVEMENT_PLAN.md`, `docs/CURRENT_PROJECT_ASSESSMENT.md`, `docs/DOC_UPDATE_MATRIX.md`, `docs/HUMAN_INTERVENTION_POLICY.md`, `docs/QUALITY_GATES.md`, `docs/FEATURE_ROADMAP.md`, `docs/CLEANUP_POLICY.md`, `docs/PROJECT_AUDIT.md`, `docs/IMPLEMENTATION_CHECKLIST.md`, `docs/IMPLEMENTATION_STATUS.md`, `docs/MANUAL_WINDOWS_VERIFICATION.md`, `docs/ISSUES_FOUND.md`).
+- Removed `docs/TAILSCALE_SETUP.md` (replaced by Cloudflare Tunnel).
+- Removed `MASTER_CLEANUP_AND_IMPROVEMENT_PROMPT.md`, `INSTALL_AGENT_PACK.md`, `.agents/*` tracking files, `templates/*` and stale `debug.log`/`test-results`.
+- Removed `scripts/install-tailscale-access.ps1` (now `install-cloudflared-access.ps1`).
+
+
+
 - Implemented Phase 2 backend foundation with npm workspace, TypeScript Express server, Prisma schema, checked-in SQLite migration SQL, local SQL migration runner, strict config loader, request IDs, structured logging, security middleware, CSRF, authentication/session/recovery-code routes, and system health/network routes.
 - Added Phase 2 tests for config, password security, safe path handling, and local SQL migration parsing.
 - Implemented Phase 3 backend file/folder foundation with safe storage helpers, folder create/list/get/rename/move/copy, file metadata list/detail/rename/move/copy, search, favorites, and integration tests using isolated SQLite and physical test files.
@@ -17,9 +25,8 @@
 - Added local `.env` loading for production Node startup and the local migration runner.
 - Added a SQLite integrity-check CLI used by backup verification.
 - Enforced production runtime binding to `127.0.0.1:5050`.
-- Centralized detailed documentation and project trackers under `docs\`, leaving `README.md` as the root documentation entry point.
-- Verified type checking, tests, linting, production backend build, local migration idempotency, Prisma client generation, and dependency audit.
-- Added Phase 1 architecture, security, API, schema, dependency, setup, remote-access, backup, testing, limitation, and troubleshooting documentation.
-- Added implementation status tracker.
-- Added issues tracker.
-- Added decision log.
+- Added fail-closed data safety guard in `loadConfig` preventing test/dev code from targeting production path `D:\PersonalServer\storage`.
+- Expanded safe path handling tests to verify extended Windows reserved device names with file extensions (`CON.txt`, `NUL.dat`, `com1.png`).
+- Executed full repository audit and created `docs/CLEANUP_REPORT.md` documenting reference checks and zero-deletion safety invariants.
+- Updated `.agents/STATE.md` and `.agents/TASK_QUEUE.md` tracking verified quality gate execution results.
+- Verified all 8 automated quality gates (Backend TypeCheck, Frontend TypeCheck, Backend ESLint, Frontend ESLint, 76 Backend Vitest tests, 13 Frontend Vitest tests, Backend Build, Frontend Build).

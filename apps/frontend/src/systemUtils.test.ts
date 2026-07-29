@@ -6,35 +6,24 @@ describe("systemUtils", () => {
     expect(remoteAccessLabel(null)).toBe("Checking");
     expect(
       remoteAccessLabel({
-        tailscaleInstalled: false,
-        tailnetConnected: null,
-        serveEnabled: null,
-        privateHttpsUrl: null,
+        cloudflaredInstalled: false,
+        tunnelRunning: false,
+        publicHttpsUrl: null,
       }),
-    ).toBe("Install Tailscale");
+    ).toBe("Install cloudflared");
     expect(
       remoteAccessLabel({
-        tailscaleInstalled: true,
-        tailnetConnected: false,
-        serveEnabled: null,
-        privateHttpsUrl: null,
-      }),
-    ).toBe("Sign in to Tailscale");
-    expect(
-      remoteAccessLabel({
-        tailscaleInstalled: true,
-        tailnetConnected: true,
-        serveEnabled: false,
-        privateHttpsUrl: null,
+        cloudflaredInstalled: true,
+        tunnelRunning: false,
+        publicHttpsUrl: null,
       }),
     ).toBe("Run enable script");
     expect(
       remoteAccessLabel({
-        tailscaleInstalled: true,
-        tailnetConnected: true,
-        serveEnabled: true,
-        privateHttpsUrl: "https://homevault.example.ts.net",
+        cloudflaredInstalled: true,
+        tunnelRunning: true,
+        publicHttpsUrl: "https://xyz.trycloudflare.com",
       }),
-    ).toBe("https://homevault.example.ts.net");
+    ).toBe("https://xyz.trycloudflare.com");
   });
 });

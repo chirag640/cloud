@@ -19,9 +19,16 @@ HomeVault is designed for browser access from Android phones, tablets, and deskt
 
 The mobile upload button will support the browser file picker and camera capture where the browser allows it.
 
-## Tailscale Access
+## Cloudflare Tunnel Access (Away from Home / Mobile Data)
 
-For access away from home, connect both devices to the same Tailscale tailnet and use the private HTTPS URL from Tailscale Serve.
+For access away from home (on cellular 4G/5G data or a different Wi-Fi network):
+
+1. Start HomeVault on your laptop.
+2. Run PowerShell script:
+   ```powershell
+   .\scripts\enable-remote-access.ps1
+   ```
+3. Open the secure HTTPS URL (e.g. `https://your-tunnel.trycloudflare.com`) on your iPhone or Android phone.
 
 ## Common Problems
 

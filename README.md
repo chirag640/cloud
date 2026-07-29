@@ -90,8 +90,8 @@ HomeVault includes elevated PowerShell deployment scripts under `scripts/`:
 | ------------------------------------- | ------------------------------------------------------------------- |
 | `.\scripts\setup-windows.ps1`         | Creates data directories, builds backend/frontend, runs migrations. |
 | `.\scripts\start-server.ps1`          | Launches the production HomeVault backend server.                   |
-| `.\scripts\enable-remote-access.ps1`  | Enables secure Tailscale Serve (`tailscale serve --bg 5050`).       |
-| `.\scripts\disable-remote-access.ps1` | Disables Tailscale Serve remote mapping.                            |
+| `.\scripts\enable-remote-access.ps1`  | Enables secure Cloudflare Tunnel (`cloudflared tunnel`).            |
+| `.\scripts\disable-remote-access.ps1` | Stops Cloudflare Tunnel process.                                    |
 | `.\scripts\backup.ps1`                | Creates a full backup archive and updates backup history.           |
 | `.\scripts\verify-backup.ps1`         | Validates backup archive manifests and SQLite integrity.            |
 

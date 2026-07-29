@@ -47,10 +47,15 @@ Planned commands:
 ```powershell
 npm run format:check
 npm run lint
+npm run lint:frontend
 npm run typecheck
+npm run typecheck:frontend
 npm test
+npm run test -w @homevault/frontend
+npm run test:coverage
 npm run test:e2e
 npm run build
+npm run build:frontend
 npm audit
 ```
 
@@ -58,12 +63,14 @@ No feature may be marked `tested` until an automated test or direct manual verif
 
 ## Current Verified Coverage
 
-As of 2026-07-11:
+As of 2026-07-14:
 
-- `npm.cmd test` passed 47 backend tests across 11 test files.
-- `npm.cmd run test:e2e` passed 2 Playwright tests covering desktop first-run/upload and mobile dashboard/navigation.
-- `npm.cmd run format` and `npm.cmd run format:check` passed.
-- `npm.cmd run typecheck`, `npm.cmd run lint`, `npm.cmd run build`, `npm.cmd run typecheck:frontend`, `npm.cmd run lint:frontend`, and `npm.cmd run build:frontend` passed.
+- `npm.cmd run test -w @homevault/backend` passed 75 backend tests across 17 test files.
+- `npm.cmd run test -w @homevault/frontend` passed 11 frontend helper tests across 3 test files.
+- `npm.cmd run test:coverage` runs backend coverage thresholds from the root workspace script.
+- `npm.cmd run test:e2e` passed 5 Playwright tests covering first-run setup, upload workflow, responsive layout/navigation, settings visibility, mobile preview, and destructive-action confirmation.
+- `npm.cmd run format` and `npm.cmd run format:check` passed in the audit verification cycle.
+- `npm.cmd run typecheck`, `npm.cmd run lint`, `npm.cmd run build`, `npm.cmd run typecheck:frontend`, `npm.cmd run lint:frontend`, and `npm.cmd run build:frontend` passed in the audit verification cycle.
 - `npm.cmd audit --audit-level=moderate` reported 0 vulnerabilities.
 
 On Windows PowerShell, use `npm.cmd` when the npm PowerShell shim is blocked by execution policy.

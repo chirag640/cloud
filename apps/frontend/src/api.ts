@@ -113,11 +113,9 @@ export interface NetworkInfo {
 
 export interface RemoteAccessStatus {
   checkedAt: string;
-  tailscaleInstalled: boolean;
-  tailnetConnected: boolean | null;
-  serveEnabled: boolean | null;
-  privateHttpsUrl: string | null;
-  funnelEnabled: false;
+  cloudflaredInstalled: boolean;
+  tunnelRunning: boolean;
+  publicHttpsUrl: string | null;
   notes: string[];
 }
 

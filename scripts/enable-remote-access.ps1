@@ -3,35 +3,6 @@ $ErrorActionPreference = 'Stop'
 
 . "$PSScriptRoot\_homevault.ps1"
 
-function Invoke-TailscaleCommand {
-  param([string[]]$Arguments)
-
-  $exe = Get-TailscaleExe
-  $output = & $exe @Arguments 2>&1
-  return [pscustomobject]@{
-    ExitCode = $LASTEXITCODE
-    Output = ($output -join "`n")
-  }
-}
-
-function Get-PrivateHttpsUrl {
-  param([string]$Text)
-
-  # Plain-text output: https://hostname.tailnet.ts.net (tailnet only)
-  $match = [regex]::Match($Text, 'https://[^\s"''<>]+')
-  if ($match.Success) {
-    return $match.Value.TrimEnd('/')
-  }
-
-  # JSON output: key is "hostname:443" — reconstruct the URL
-  $jsonMatch = [regex]::Match($Text, '"([^"]+\.ts\.net):\d+"')
-  if ($jsonMatch.Success) {
-    return "https://$($jsonMatch.Groups[1].Value)"
-  }
-
-  return $null
-}
-
 $projectRoot = Get-HomeVaultProjectRoot
 $envValues = Read-HomeVaultEnv -ProjectRoot $projectRoot
 $port = [int]$envValues['PORT']
@@ -43,39 +14,47 @@ if ($port -ne 5050) {
   throw 'Refusing remote access because HomeVault is not configured for PORT=5050.'
 }
 
-if (-not (Test-TailscaleInstalled)) {
-  throw 'Tailscale is not installed or tailscale.exe is not on PATH.'
-}
-
-$tailscaleExe = Get-TailscaleExe
-
-$status = Invoke-TailscaleCommand -Arguments @('status', '--json')
-if ($status.ExitCode -ne 0 -or $status.Output -notmatch '"BackendState"\s*:\s*"Running"') {
-  throw 'This device is not connected to a tailnet. Open Tailscale and sign in first.'
+if (-not (Test-CloudflaredInstalled)) {
+  throw 'Cloudflare Tunnel (cloudflared.exe) is not installed or not on PATH. Download from https://github.com/cloudflare/cloudflared/releases'
 }
 
 if (-not (Test-HomeVaultLocalHealth -Port $port)) {
   throw "HomeVault is not reachable at http://127.0.0.1:$port. Start HomeVault first."
 }
 
-Write-Host "Enabling Tailscale Serve for HomeVault on localhost port $port."
-& $tailscaleExe serve --bg 5050
-if ($LASTEXITCODE -ne 0) {
-  throw 'tailscale serve --bg 5050 failed.'
+$cloudflaredExe = Get-CloudflaredExe
+$logDir = Get-HomeVaultLogDirectory -EnvValues $envValues
+if (-not (Test-Path -LiteralPath $logDir)) {
+  New-Item -ItemType Directory -Path $logDir | Out-Null
+}
+$logFile = Join-Path $logDir 'cloudflared.log'
+
+Write-Host "Enabling Cloudflare Tunnel for HomeVault on localhost port $port..."
+
+# Stop any previous cloudflared processes
+Get-Process -Name 'cloudflared' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+
+# Start cloudflared background process
+$process = Start-Process -FilePath $cloudflaredExe -ArgumentList "tunnel", "--url", "http://127.0.0.1:$port" -RedirectStandardError $logFile -PassThru -NoNewWindow
+
+Start-Sleep -Seconds 3
+
+$tunnelUrl = $null
+if (Test-Path -LiteralPath $logFile) {
+  $logContent = Get-Content -LiteralPath $logFile -Raw -ErrorAction SilentlyContinue
+  $match = [regex]::Match($logContent, 'https://[a-zA-Z0-9-]+\.trycloudflare\.com')
+  if ($match.Success) {
+    $tunnelUrl = $match.Value
+  }
 }
 
-$serveStatusJson = Invoke-TailscaleCommand -Arguments @('serve', 'status', '--json')
-$serveStatusText = Invoke-TailscaleCommand -Arguments @('serve', 'status')
-
-$privateUrl = Get-PrivateHttpsUrl -Text $serveStatusText.Output
-if (-not $privateUrl) {
-  $privateUrl = Get-PrivateHttpsUrl -Text $serveStatusJson.Output
-}
 Write-Host ''
-Write-Host 'Tailscale Serve is enabled for HomeVault.'
-if ($privateUrl) {
-  Write-Host "Private HTTPS URL: $privateUrl"
+Write-Host 'Cloudflare Tunnel is enabled for HomeVault.'
+if ($tunnelUrl) {
+  Write-Host "Public Secure HTTPS URL: $tunnelUrl"
+  Write-Host 'Open this link on your iPhone, Android, or any device anywhere in the world!'
 } else {
-  Write-Host 'Private HTTPS URL was not found in Tailscale output. Run .\scripts\remote-access-status.ps1 to inspect status.'
+  Write-Host "Tunnel process started (PID: $($process.Id)). Log file: $logFile"
+  Write-Host 'Check log file or run .\scripts\remote-access-status.ps1 for the URL.'
 }
-Write-Host 'Funnel was not enabled. Router ports were not opened.'
+
