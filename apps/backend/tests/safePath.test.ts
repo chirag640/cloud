@@ -29,10 +29,13 @@ describe("safe path handling", () => {
 
   it.each([
     "CON",
+    "CON.txt",
     "PRN",
     "AUX",
     "NUL",
+    "NUL.dat",
     "COM1",
+    "com1.png",
     "LPT1",
     "filename with trailing dot.",
     "filename with trailing space ",

@@ -41,6 +41,7 @@ const listQuerySchema = z.object({
   parentId: z.string().optional(),
   search: z.string().optional(),
   fileType: z.string().optional(),
+  collection: z.enum(["files", "gallery"]).optional(),
   sortBy: z.enum(["name", "size", "type", "date"]).default("name"),
   direction: z.enum(["asc", "desc"]).default("asc"),
 });
@@ -70,6 +71,7 @@ const favoriteSchema = z.object({
 
 const searchSchema = z.object({
   q: z.string().min(1),
+  collection: z.enum(["files", "gallery"]).optional(),
 });
 
 export function fileAndFolderRoutes(
@@ -96,6 +98,7 @@ export function fileAndFolderRoutes(
           ...options,
           ...(query.search ? { search: query.search } : {}),
           ...(query.fileType ? { fileType: query.fileType } : {}),
+          ...(query.collection ? { collection: query.collection } : {}),
         }),
         getFolderBreadcrumbs(prisma, user.id, options.parentId),
       ]);
@@ -298,7 +301,9 @@ export function fileAndFolderRoutes(
     asyncHandler(async (request, response) => {
       const user = requireUserId(request);
       const query = searchSchema.parse(request.query);
-      const results = await searchFilesAndFolders(prisma, user.id, query.q);
+      const results = await searchFilesAndFolders(prisma, user.id, query.q, {
+        ...(query.collection ? { collection: query.collection } : {}),
+      });
       sendSuccess(response, request, {
         folders: results.folders.map((folder) => serializeFolder(folder)),
         files: results.files.map(serializeFile),

@@ -42,16 +42,21 @@ describe("backup verification script", () => {
       }),
       "utf8",
     );
+    const dataRoot = path.join(process.cwd(), ".test-data", `data-${nanoid()}`);
+    tempRoots.push(dataRoot);
 
-    const result = await runPowerShell([
-      "-NoProfile",
-      "-ExecutionPolicy",
-      "Bypass",
-      "-File",
-      path.join(projectRoot, "scripts", "verify-backup.ps1"),
-      "-BackupPath",
-      backupRoot,
-    ]);
+    const result = await runPowerShell(
+      [
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        path.join(projectRoot, "scripts", "verify-backup.ps1"),
+        "-BackupPath",
+        backupRoot,
+      ],
+      dataRoot,
+    );
 
     expect(result.exitCode).not.toBe(0);
     expect(`${result.stdout}\n${result.stderr}`).toContain(
@@ -66,10 +71,21 @@ interface ProcessResult {
   stderr: string;
 }
 
-function runPowerShell(args: string[]): Promise<ProcessResult> {
+function runPowerShell(
+  args: string[],
+  dataRoot: string,
+): Promise<ProcessResult> {
   return new Promise((resolve, reject) => {
     const child = spawn("powershell.exe", args, {
       cwd: path.resolve(process.cwd(), "../.."),
+      env: {
+        ...process.env,
+        NODE_ENV: "test",
+        DATA_ROOT: dataRoot,
+        DATABASE_PATH: path.join(dataRoot, "database", "homevault.db"),
+        SESSION_SECRET: "test-session-secret-with-enough-length",
+        HOMEVAULT_SKIP_BACKUP_HISTORY: "1",
+      },
       windowsHide: true,
     });
     const stdout: Buffer[] = [];

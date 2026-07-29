@@ -53,4 +53,13 @@ describe("loadConfig", () => {
       }),
     ).toThrow(ConfigError);
   });
+
+  it("rejects targeting PersonalServer production path during tests", () => {
+    expect(() =>
+      loadConfig({
+        NODE_ENV: "test",
+        DATA_ROOT: "D:\\PersonalServer",
+      }),
+    ).toThrow(ConfigError);
+  });
 });

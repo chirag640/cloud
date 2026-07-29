@@ -26,7 +26,7 @@ export function setSessionCookie(
     "Set-Cookie",
     serialize(SESSION_COOKIE_NAME, token, {
       httpOnly: true,
-      sameSite: "strict",
+      sameSite: config.nodeEnv === "production" ? "strict" : "lax",
       secure: shouldUseSecureCookie(request, config),
       path: "/",
       expires: expiresAt,
@@ -43,7 +43,7 @@ export function clearSessionCookie(
     "Set-Cookie",
     serialize(SESSION_COOKIE_NAME, "", {
       httpOnly: true,
-      sameSite: "strict",
+      sameSite: config.nodeEnv === "production" ? "strict" : "lax",
       secure: shouldUseSecureCookie(request, config),
       path: "/",
       expires: new Date(0),
@@ -61,7 +61,7 @@ export function setCsrfCookie(
     "Set-Cookie",
     serialize(CSRF_COOKIE_NAME, token, {
       httpOnly: true,
-      sameSite: "strict",
+      sameSite: config.nodeEnv === "production" ? "strict" : "lax",
       secure: shouldUseSecureCookie(request, config),
       path: "/",
       maxAge: 60 * 60,

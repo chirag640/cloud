@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { nanoid } from "nanoid";
 import type { PrismaClient } from "@prisma/client";
-import { createApp } from "../../src/app.js";
+import { createApp, type CreateAppOptions } from "../../src/app.js";
 import type { AppConfig } from "../../src/config/env.js";
 import { loadConfig } from "../../src/config/env.js";
 import { ensureDataDirectories } from "../../src/config/paths.js";
@@ -20,7 +20,9 @@ export interface TestServer {
   cleanup: () => Promise<void>;
 }
 
-export async function createTestServer(): Promise<TestServer> {
+export async function createTestServer(
+  options: { appOptions?: CreateAppOptions } = {},
+): Promise<TestServer> {
   const dataRoot = path.join(process.cwd(), ".test-data", nanoid());
   const config = loadConfig(
     {
@@ -44,7 +46,7 @@ export async function createTestServer(): Promise<TestServer> {
   );
 
   return {
-    app: createApp(config, prisma, createLogger(config)),
+    app: createApp(config, prisma, createLogger(config), options.appOptions),
     config,
     prisma,
     cleanup: async () => {

@@ -7,8 +7,14 @@ import { createTestServer } from "./helpers/testServer.js";
 import {
   cleanupAbandonedUploads,
   cleanupExpiredRecycleBin,
+  runStartupMaintenance,
 } from "../src/maintenance/service.js";
-import { generateThumbnailForFile } from "../src/media/thumbnails.js";
+import {
+  generateThumbnailForFile,
+  schedulePendingThumbnailGeneration,
+  scheduleThumbnailGeneration,
+  waitForThumbnailQueueIdle,
+} from "../src/media/thumbnails.js";
 
 describe("maintenance and thumbnails", () => {
   let server: TestServer;
@@ -26,6 +32,7 @@ describe("maintenance and thumbnails", () => {
   });
 
   afterEach(async () => {
+    await waitForThumbnailQueueIdle();
     await server.cleanup();
   });
 
@@ -68,6 +75,7 @@ describe("maintenance and thumbnails", () => {
       data: {
         internalName: "deleted.txt",
         originalName: "deleted.txt",
+        nameKey: "deleted.txt",
         logicalPath: "/deleted.txt",
         physicalRelativePath: relativePath,
         mimeType: "text/plain",
@@ -110,6 +118,7 @@ describe("maintenance and thumbnails", () => {
       data: {
         internalName: "sample.png",
         originalName: "sample.png",
+        nameKey: "sample.png",
         logicalPath: "/sample.png",
         physicalRelativePath: relativePath,
         mimeType: "image/png",
@@ -138,4 +147,75 @@ describe("maintenance and thumbnails", () => {
     ).resolves.toBeTruthy();
     await expect(fs.readFile(originalPath)).resolves.toEqual(before);
   });
+
+  it("queues thumbnail generation and deduplicates repeated requests", async () => {
+    const file = await createSampleImage("queued.png");
+
+    expect(
+      scheduleThumbnailGeneration(server.prisma, server.config, file.id),
+    ).toBe(true);
+    expect(
+      scheduleThumbnailGeneration(server.prisma, server.config, file.id),
+    ).toBe(false);
+
+    await waitForThumbnailQueueIdle();
+
+    const updated = await server.prisma.fileEntry.findUniqueOrThrow({
+      where: { id: file.id },
+    });
+    expect(updated.thumbnailStatus).toBe("ready");
+  });
+
+  it("queues pending image thumbnails during startup maintenance", async () => {
+    const file = await createSampleImage("startup.png");
+    const scheduled = await schedulePendingThumbnailGeneration(
+      server.prisma,
+      server.config,
+    );
+
+    expect(scheduled).toBe(1);
+    await waitForThumbnailQueueIdle();
+    await expect(
+      server.prisma.fileEntry.findUniqueOrThrow({ where: { id: file.id } }),
+    ).resolves.toMatchObject({ thumbnailStatus: "ready" });
+
+    const alreadyReady = await runStartupMaintenance(
+      server.config,
+      server.prisma,
+    );
+    expect(alreadyReady.pendingThumbnailsQueued).toBe(0);
+  });
+
+  async function createSampleImage(filename: string) {
+    const relativePath = path.join("images", filename);
+    const originalPath = path.join(server.config.originalsDir, relativePath);
+    await fs.mkdir(path.dirname(originalPath), { recursive: true });
+    await sharp({
+      create: {
+        width: 24,
+        height: 24,
+        channels: 3,
+        background: "#336699",
+      },
+    })
+      .png()
+      .toFile(originalPath);
+    const content = await fs.readFile(originalPath);
+
+    return server.prisma.fileEntry.create({
+      data: {
+        internalName: filename,
+        originalName: filename,
+        nameKey: filename.toLowerCase(),
+        logicalPath: `/${filename}`,
+        physicalRelativePath: relativePath,
+        mimeType: "image/png",
+        extension: ".png",
+        size: BigInt(content.length),
+        sha256: `${filename}-hash`.padEnd(64, "d").slice(0, 64),
+        ownerId: userId,
+        thumbnailStatus: "pending",
+      },
+    });
+  }
 });

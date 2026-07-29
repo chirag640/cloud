@@ -60,11 +60,13 @@ if ($destinationItem.PSDrive.Name -eq $dataDrive) {
   Write-Warning 'Backup destination is on the same drive as DATA_ROOT. Use an external physical drive for real backups.'
 }
 
+$startedAt = (Get-Date).ToString('o')
 $backupName = "HomeVault-Backup-$((Get-Date).ToString('yyyyMMdd-HHmmss'))"
 $backupRoot = Join-Path $destinationPath $backupName
 New-Item -ItemType Directory -Path $backupRoot | Out-Null
 $logPath = Join-Path $backupRoot 'backup.log'
 New-Item -ItemType File -Path $logPath | Out-Null
+$manifestSha256 = ''
 
 $wasRunning = (Get-HomeVaultProcess -ProjectRoot $projectRoot).Count -gt 0
 if ($wasRunning) {
@@ -91,7 +93,7 @@ try {
 
   $metadata = [pscustomobject]@{
     format = 'homevault-backup-v1'
-    createdAt = (Get-Date).ToString('o')
+    createdAt = $startedAt
     sourceDataRoot = $dataRoot
     databasePath = $envValues['DATABASE_PATH']
   }
@@ -115,13 +117,29 @@ try {
     createdAt = (Get-Date).ToString('o')
     files = @($manifestFiles)
   }
-  $manifest | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $backupRoot 'manifest.json') -Encoding UTF8
+  $manifestPath = Join-Path $backupRoot 'manifest.json'
+  $manifest | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $manifestPath -Encoding UTF8
+  $manifestSha256 = (Get-FileHash -LiteralPath $manifestPath -Algorithm SHA256).Hash.ToLowerInvariant()
 
   if ($RetentionDays -gt 0) {
     Write-BackupLog -Message "RetentionDays was supplied as $RetentionDays, but automatic deletion is intentionally not implemented yet. No old backups were deleted." -LogPath $logPath
   }
 
+  $completedAt = (Get-Date).ToString('o')
   Write-BackupLog -Message "Backup complete: $backupRoot" -LogPath $logPath
+  try {
+    Invoke-HomeVaultBackupRecord -DestinationPath $destinationPath -BackupPath $backupRoot -Status 'completed' -ManifestSha256 $manifestSha256 -StartedAt $startedAt -CompletedAt $completedAt -LogPath $logPath
+  } catch {
+    Write-Warning "Backup created, but history recording failed: $($_.Exception.Message)"
+  }
+} catch {
+  $completedAt = (Get-Date).ToString('o')
+  try {
+    Invoke-HomeVaultBackupRecord -DestinationPath $destinationPath -BackupPath $backupRoot -Status 'failed' -ManifestSha256 $manifestSha256 -StartedAt $startedAt -CompletedAt $completedAt -ErrorCode 'BACKUP_FAILED' -LogPath $logPath
+  } catch {
+    Write-Warning "Backup failed, and history recording also failed: $($_.Exception.Message)"
+  }
+  throw
 } finally {
   if ($wasRunning) {
     Write-BackupLog -Message 'Restarting HomeVault after backup.' -LogPath $logPath

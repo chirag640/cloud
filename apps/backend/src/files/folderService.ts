@@ -2,6 +2,7 @@ import type { FileEntry, Folder, PrismaClient } from "@prisma/client";
 import type { AppConfig } from "../config/env.js";
 import { validateUserFilename } from "../config/paths.js";
 import { AppError } from "../http/errors.js";
+import { scheduleThumbnailGeneration } from "../media/thumbnails.js";
 import { removeStoredFileIfExists } from "../storage/fileStore.js";
 import { copyFileToParent } from "./fileService.js";
 import {
@@ -10,6 +11,8 @@ import {
   getParentContext,
   isDescendantPath,
   joinLogicalPath,
+  siblingNameKey,
+  withSiblingNameConstraintMapping,
 } from "./hierarchy.js";
 
 export async function createFolder(
@@ -22,14 +25,17 @@ export async function createFolder(
   const parent = await getParentContext(prisma, ownerId, parentId);
   await assertSiblingNameAvailable(prisma, ownerId, parent.parentId, name);
 
-  return prisma.folder.create({
-    data: {
-      name,
-      logicalPath: joinLogicalPath(parent.parentPath, name),
-      parentId: parent.parentId,
-      ownerId,
-    },
-  });
+  return withSiblingNameConstraintMapping(() =>
+    prisma.folder.create({
+      data: {
+        name,
+        nameKey: siblingNameKey(name),
+        logicalPath: joinLogicalPath(parent.parentPath, name),
+        parentId: parent.parentId,
+        ownerId,
+      },
+    }),
+  );
 }
 
 export async function renameFolder(
@@ -47,16 +53,24 @@ export async function renameFolder(
   const oldPath = folder.logicalPath;
   const newPath = joinLogicalPath(parent.parentPath, name);
 
-  return prisma.$transaction(async (transaction) => {
-    await updateDescendantLogicalPaths(transaction, ownerId, oldPath, newPath);
-    return transaction.folder.update({
-      where: { id: folder.id },
-      data: {
-        name,
-        logicalPath: newPath,
-      },
-    });
-  });
+  return withSiblingNameConstraintMapping(() =>
+    prisma.$transaction(async (transaction) => {
+      await updateDescendantLogicalPaths(
+        transaction,
+        ownerId,
+        oldPath,
+        newPath,
+      );
+      return transaction.folder.update({
+        where: { id: folder.id },
+        data: {
+          name,
+          nameKey: siblingNameKey(name),
+          logicalPath: newPath,
+        },
+      });
+    }),
+  );
 }
 
 export async function moveFolder(
@@ -95,16 +109,23 @@ export async function moveFolder(
   const oldPath = folder.logicalPath;
   const newPath = joinLogicalPath(targetParent.parentPath, folder.name);
 
-  return prisma.$transaction(async (transaction) => {
-    await updateDescendantLogicalPaths(transaction, ownerId, oldPath, newPath);
-    return transaction.folder.update({
-      where: { id: folder.id },
-      data: {
-        parentId: targetParent.parentId,
-        logicalPath: newPath,
-      },
-    });
-  });
+  return withSiblingNameConstraintMapping(() =>
+    prisma.$transaction(async (transaction) => {
+      await updateDescendantLogicalPaths(
+        transaction,
+        ownerId,
+        oldPath,
+        newPath,
+      );
+      return transaction.folder.update({
+        where: { id: folder.id },
+        data: {
+          parentId: targetParent.parentId,
+          logicalPath: newPath,
+        },
+      });
+    }),
+  );
 }
 
 export async function copyFolder(
@@ -116,45 +137,57 @@ export async function copyFolder(
   requestedName?: string,
 ): Promise<Folder> {
   const copiedPhysicalPaths: string[] = [];
+  const copiedImageFileIds: string[] = [];
 
   try {
-    return await prisma.$transaction(async (transaction) => {
-      const source = await getFolderOrThrow(transaction, ownerId, folderId);
-      const name = validateUserFilename(requestedName ?? `${source.name} copy`);
-      const targetParent = await getParentContext(
-        transaction,
-        ownerId,
-        targetParentId,
-      );
-
-      if (
-        targetParent.parentId === source.id ||
-        isDescendantPath(targetParent.parentPath, source.logicalPath)
-      ) {
-        throw new AppError(
-          400,
-          "INVALID_FOLDER_COPY",
-          "A folder cannot be copied into itself or its descendants.",
+    const copiedFolder = await withSiblingNameConstraintMapping(() =>
+      prisma.$transaction(async (transaction) => {
+        const source = await getFolderOrThrow(transaction, ownerId, folderId);
+        const name = validateUserFilename(
+          requestedName ?? `${source.name} copy`,
         );
-      }
+        const targetParent = await getParentContext(
+          transaction,
+          ownerId,
+          targetParentId,
+        );
 
-      await assertSiblingNameAvailable(
-        transaction,
-        ownerId,
-        targetParent.parentId,
-        name,
-      );
-      return copyFolderRecursive(
-        transaction,
-        config,
-        ownerId,
-        source,
-        targetParent.parentId,
-        targetParent.parentPath,
-        name,
-        copiedPhysicalPaths,
-      );
-    });
+        if (
+          targetParent.parentId === source.id ||
+          isDescendantPath(targetParent.parentPath, source.logicalPath)
+        ) {
+          throw new AppError(
+            400,
+            "INVALID_FOLDER_COPY",
+            "A folder cannot be copied into itself or its descendants.",
+          );
+        }
+
+        await assertSiblingNameAvailable(
+          transaction,
+          ownerId,
+          targetParent.parentId,
+          name,
+        );
+        return copyFolderRecursive(
+          transaction,
+          config,
+          ownerId,
+          source,
+          targetParent.parentId,
+          targetParent.parentPath,
+          name,
+          copiedPhysicalPaths,
+          copiedImageFileIds,
+        );
+      }),
+    );
+
+    for (const fileId of copiedImageFileIds) {
+      scheduleThumbnailGeneration(prisma, config, fileId);
+    }
+
+    return copiedFolder;
   } catch (error) {
     await Promise.all(
       copiedPhysicalPaths.map((relativePath) =>
@@ -174,10 +207,12 @@ async function copyFolderRecursive(
   targetParentPath: string,
   newName: string,
   copiedPhysicalPaths: string[],
+  copiedImageFileIds: string[],
 ): Promise<Folder> {
   const copiedFolder = await transaction.folder.create({
     data: {
       name: newName,
+      nameKey: siblingNameKey(newName),
       logicalPath: joinLogicalPath(targetParentPath, newName),
       parentId: targetParentId,
       ownerId,
@@ -211,6 +246,9 @@ async function copyFolderRecursive(
       copiedFolder.id,
     );
     copiedPhysicalPaths.push(copiedFile.copiedPhysicalPath);
+    if (copiedFile.file.thumbnailStatus === "pending") {
+      copiedImageFileIds.push(copiedFile.file.id);
+    }
   }
 
   for (const childFolder of childFolders) {
@@ -223,6 +261,7 @@ async function copyFolderRecursive(
       copiedFolder.logicalPath,
       childFolder.name,
       copiedPhysicalPaths,
+      copiedImageFileIds,
     );
   }
 

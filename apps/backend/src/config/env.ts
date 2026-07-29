@@ -139,9 +139,24 @@ export function loadConfig(
   );
   const storageRoot = path.join(dataRoot, "storage");
 
-  const allowedOrigins = raw.ALLOWED_ORIGINS.split(",")
-    .map((origin) => origin.trim())
-    .filter((origin) => origin.length > 0);
+  if (
+    raw.NODE_ENV === "test" &&
+    (dataRoot.toLowerCase().includes("personalserver") ||
+      storageRoot.toLowerCase().includes("personalserver"))
+  ) {
+    throw new ConfigError(
+      "Refusing to target protected production storage path (PersonalServer) during tests.",
+    );
+  }
+
+  const allowedOrigins = [
+    ...raw.ALLOWED_ORIGINS.split(",")
+      .map((origin) => origin.trim())
+      .filter((origin) => origin.length > 0),
+    ...(raw.NODE_ENV === "development"
+      ? ["http://localhost:5173", "http://127.0.0.1:5173"]
+      : []),
+  ];
 
   return {
     nodeEnv: raw.NODE_ENV,

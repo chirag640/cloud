@@ -3,6 +3,7 @@ import { Router } from "express";
 import type { PrismaClient } from "@prisma/client";
 import type { AppConfig } from "../config/env.js";
 import { requiredDataDirectories } from "../config/paths.js";
+import { requireApprovedSession } from "../auth/session.js";
 import { asyncHandler } from "../http/asyncHandler.js";
 import { sendSuccess } from "../http/response.js";
 import { getSafeNetworkInfo } from "./network.js";
@@ -11,9 +12,11 @@ import { runtimeHealth } from "./runtimeHealth.js";
 
 export function systemRoutes(prisma: PrismaClient, config: AppConfig): Router {
   const router = Router();
+  const approved = requireApprovedSession(prisma, config);
 
   router.get(
     "/health",
+    ...approved,
     asyncHandler(async (request, response) => {
       const storage = await checkStorage(config);
       const database = await checkDatabase(prisma);
@@ -31,12 +34,13 @@ export function systemRoutes(prisma: PrismaClient, config: AppConfig): Router {
     }),
   );
 
-  router.get("/network-info", (request, response) => {
+  router.get("/network-info", ...approved, (request, response) => {
     sendSuccess(response, request, getSafeNetworkInfo(config.port));
   });
 
   router.get(
     "/remote-access",
+    ...approved,
     asyncHandler(async (request, response) => {
       sendSuccess(response, request, await getRemoteAccessStatus());
     }),

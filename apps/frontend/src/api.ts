@@ -42,6 +42,8 @@ export interface FolderItem {
   updatedAt: string;
 }
 
+export type PreviewKind = "image" | "video" | "audio" | "pdf" | "text" | "none";
+
 export interface FileItem {
   id: string;
   originalName: string;
@@ -51,8 +53,13 @@ export interface FileItem {
   size: string;
   sha256: string;
   parentId: string | null;
+  collection: "files" | "gallery";
   deletedAt: string | null;
   thumbnailStatus: string;
+  preview: {
+    kind: PreviewKind;
+    thumbnail: boolean;
+  };
   createdAt: string;
   updatedAt: string;
 }
@@ -114,6 +121,32 @@ export interface RemoteAccessStatus {
   notes: string[];
 }
 
+export interface BackupRecord {
+  id: string;
+  destinationPath: string;
+  backupPath: string;
+  status: string;
+  manifestSha256: string | null;
+  startedAt: string;
+  completedAt: string | null;
+  verifiedAt: string | null;
+  errorCode: string | null;
+  logPath: string | null;
+}
+
+export interface BackupJob {
+  id: string;
+  type: "verify";
+  status: "running" | "succeeded" | "failed";
+  backupId: string;
+  backupPath: string;
+  startedAt: string;
+  completedAt: string | null;
+  exitCode: number | null;
+  message: string | null;
+  outputTail: string;
+}
+
 export interface DashboardSummary {
   storage: {
     totalBytes: string | null;
@@ -163,6 +196,7 @@ export interface UploadProgress {
   loaded: number;
   total: number;
   status: "uploading" | "done" | "failed" | "cancelled";
+  message?: string;
 }
 
 export interface UploadTask {
@@ -172,6 +206,10 @@ export interface UploadTask {
 
 export class ApiClient {
   private csrfToken: string | null = null;
+
+  public getCsrfToken(): string | null {
+    return this.csrfToken;
+  }
 
   public async csrf(): Promise<string> {
     const response = await this.get<{ csrfToken: string }>("/api/v1/auth/csrf");
@@ -204,26 +242,29 @@ export class ApiClient {
     files: FileList | File[],
     parentId: string | null,
     duplicateAction: "keep" | "cancel",
+    collection: "files" | "gallery",
     onProgress: (progress: UploadProgress) => void,
+    paths?: string[],
   ): Promise<UploadTask> {
     await this.ensureCsrf();
     const form = new FormData();
     const fileArray = Array.from(files);
-    for (const file of fileArray) {
-      form.append("files", file);
+    for (const [index, file] of fileArray.entries()) {
+      form.append("paths", paths?.[index] ?? uploadName(file));
+      form.append("files", file, file.name);
     }
 
     const xhr = new XMLHttpRequest();
-    const path = `/api/v1/uploads?duplicateAction=${duplicateAction}${parentId ? `&parentId=${encodeURIComponent(parentId)}` : ""}`;
+    const path = `/api/v1/uploads?duplicateAction=${duplicateAction}&collection=${collection}${parentId ? `&parentId=${encodeURIComponent(parentId)}` : ""}`;
     const promise = new Promise<{ uploads: UploadResult[] }>(
       (resolve, reject) => {
         xhr.open("POST", path);
         xhr.withCredentials = true;
         xhr.setRequestHeader("x-csrf-token", this.csrfToken ?? "");
         xhr.upload.onprogress = (event: ProgressEvent) => {
-          for (const file of fileArray) {
+          for (const [index, file] of fileArray.entries()) {
             onProgress({
-              filename: file.name,
+              filename: paths?.[index] ?? uploadName(file),
               loaded: event.loaded,
               total: event.total,
               status: "uploading",
@@ -264,10 +305,23 @@ export class ApiClient {
           : {}),
       },
     });
-    const json = (await response.json()) as unknown;
+
+    const text = await response.text();
+    let json: unknown = null;
+    if (text.trim().length > 0) {
+      try {
+        json = JSON.parse(text);
+      } catch {
+        // non-JSON response body
+      }
+    }
 
     if (!response.ok || !isEnvelope<T>(json)) {
-      throw new Error(readErrorMessage(json));
+      throw new Error(
+        json
+          ? readErrorMessage(json)
+          : `Request failed with status ${response.status}`,
+      );
     }
 
     return json.data;
@@ -287,7 +341,16 @@ export class ApiClient {
     const response = await fetch("/api/v1/auth/csrf", {
       credentials: "include",
     });
-    const json = (await response.json()) as unknown;
+    const text = await response.text();
+    let json: unknown = null;
+    if (text.trim().length > 0) {
+      try {
+        json = JSON.parse(text);
+      } catch {
+        // non-JSON
+      }
+    }
+
     if (!isEnvelope<{ csrfToken: string }>(json)) {
       throw new Error("Could not create CSRF token.");
     }
@@ -327,4 +390,8 @@ function parseJson(value: string): unknown {
 
 function isSafeMethod(method: string): boolean {
   return ["GET", "HEAD", "OPTIONS"].includes(method.toUpperCase());
+}
+
+function uploadName(file: File): string {
+  return file.webkitRelativePath || file.name;
 }

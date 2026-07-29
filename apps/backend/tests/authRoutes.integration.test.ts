@@ -108,6 +108,42 @@ describe("auth routes", () => {
       .expect(409);
   });
 
+  it("allows only one first-admin setup when requests race", async () => {
+    const firstAgent = request.agent(server.app);
+    const secondAgent = request.agent(server.app);
+    const [firstCsrf, secondCsrf] = await Promise.all([
+      getCsrfToken(firstAgent),
+      getCsrfToken(secondAgent),
+    ]);
+
+    const responses = await Promise.all([
+      firstAgent
+        .post("/api/v1/auth/setup")
+        .set("x-csrf-token", firstCsrf)
+        .send({
+          username: "admin-one",
+          password: adminPassword,
+          generateRecoveryCodes: false,
+        }),
+      secondAgent
+        .post("/api/v1/auth/setup")
+        .set("x-csrf-token", secondCsrf)
+        .send({
+          username: "admin-two",
+          password: adminPassword,
+          generateRecoveryCodes: false,
+        }),
+    ]);
+
+    expect(responses.map((response) => response.status).sort()).toEqual([
+      201, 409,
+    ]);
+    await expect(server.prisma.user.count()).resolves.toBe(1);
+    await expect(
+      server.prisma.setting.count({ where: { key: "setup.completed" } }),
+    ).resolves.toBe(1);
+  });
+
   it("requires CSRF tokens and authentication for protected state changes", async () => {
     await agent
       .post("/api/v1/auth/setup")

@@ -73,6 +73,7 @@ describe("dashboard routes", () => {
     const photos = await server.prisma.folder.create({
       data: {
         name: "Photos",
+        nameKey: "photos",
         logicalPath: "/Photos",
         ownerId: userId,
       },
@@ -80,6 +81,7 @@ describe("dashboard routes", () => {
     const docs = await server.prisma.folder.create({
       data: {
         name: "Docs",
+        nameKey: "docs",
         logicalPath: "/Docs",
         ownerId: userId,
       },
@@ -90,6 +92,7 @@ describe("dashboard routes", () => {
         {
           internalName: "dash-photo.jpg",
           originalName: "photo.jpg",
+          nameKey: "photo.jpg",
           logicalPath: "/Photos/photo.jpg",
           physicalRelativePath: "seed/photo.jpg",
           mimeType: "image/jpeg",
@@ -102,6 +105,7 @@ describe("dashboard routes", () => {
         {
           internalName: "dash-video.mp4",
           originalName: "video.mp4",
+          nameKey: "video.mp4",
           logicalPath: "/video.mp4",
           physicalRelativePath: "seed/video.mp4",
           mimeType: "video/mp4",
@@ -113,6 +117,7 @@ describe("dashboard routes", () => {
         {
           internalName: "dash-doc.pdf",
           originalName: "manual.pdf",
+          nameKey: "manual.pdf",
           logicalPath: "/Docs/manual.pdf",
           physicalRelativePath: "seed/manual.pdf",
           mimeType: "application/pdf",
@@ -125,6 +130,7 @@ describe("dashboard routes", () => {
         {
           internalName: "dash-recycled.txt",
           originalName: "old.txt",
+          nameKey: "old.txt",
           logicalPath: "/old.txt",
           physicalRelativePath: "seed/old.txt",
           mimeType: "text/plain",

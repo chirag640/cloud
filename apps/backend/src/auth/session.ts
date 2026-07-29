@@ -92,10 +92,13 @@ export async function findSessionFromRequest(
     return null;
   }
 
-  await prisma.session.update({
-    where: { id: session.id },
-    data: { lastSeenAt: now },
-  });
+  // Throttle lastSeenAt DB updates to once per 60 seconds to prevent DB write contention
+  if (now.getTime() - session.lastSeenAt.getTime() > 60_000) {
+    await prisma.session.update({
+      where: { id: session.id },
+      data: { lastSeenAt: now },
+    });
+  }
 
   return {
     user: session.user,

@@ -96,6 +96,7 @@ describe("filesystem and authorization security", () => {
       data: {
         internalName: "secret.txt",
         originalName: "secret.txt",
+        nameKey: "secret.txt",
         logicalPath: "/secret.txt",
         physicalRelativePath,
         mimeType: "text/plain",

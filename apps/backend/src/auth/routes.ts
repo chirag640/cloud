@@ -1,5 +1,5 @@
 import { Router } from "express";
-import type { PrismaClient } from "@prisma/client";
+import { Prisma, type PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import type { AppConfig } from "../config/env.js";
 import { asyncHandler } from "../http/asyncHandler.js";
@@ -56,6 +56,8 @@ const recoverySchema = z.object({
   newPassword: z.string().min(1),
 });
 
+const SETUP_COMPLETED_SETTING_KEY = "setup.completed";
+
 export function authRoutes(prisma: PrismaClient, config: AppConfig): Router {
   const router = Router();
 
@@ -66,24 +68,21 @@ export function authRoutes(prisma: PrismaClient, config: AppConfig): Router {
   router.get(
     "/setup-status",
     asyncHandler(async (request, response) => {
-      const userCount = await prisma.user.count();
-      sendSuccess(response, request, { needsSetup: userCount === 0 });
+      const [userCount, setupSetting] = await Promise.all([
+        prisma.user.count(),
+        prisma.setting.findUnique({
+          where: { key: SETUP_COMPLETED_SETTING_KEY },
+        }),
+      ]);
+      sendSuccess(response, request, {
+        needsSetup: userCount === 0 && !setupSetting,
+      });
     }),
   );
 
   router.post(
     "/setup",
     asyncHandler(async (request, response) => {
-      const userCount = await prisma.user.count();
-
-      if (userCount > 0) {
-        throw new AppError(
-          409,
-          "SETUP_ALREADY_COMPLETE",
-          "The first admin account already exists.",
-        );
-      }
-
       const body = setupSchema.parse(request.body);
       assertStrongPassword(body.password, body.username);
       const passwordHash = await hashPassword(body.password);
@@ -91,22 +90,49 @@ export function authRoutes(prisma: PrismaClient, config: AppConfig): Router {
         ? await generateRecoveryCodes()
         : [];
 
-      const user = await prisma.user.create({
-        data: {
-          username: body.username,
-          passwordHash,
-          requireNewDeviceApproval: body.requireNewDeviceApproval,
-          recoveryEnabled: generatedCodes.length > 0,
-          recoveryCodes: {
-            create: generatedCodes.map((code) => ({ codeHash: code.codeHash })),
-          },
-          activityLogs: {
-            create: {
-              action: "auth.setup",
-              outcome: "success",
+      const user = await prisma.$transaction(async (transaction) => {
+        const userCount = await transaction.user.count();
+
+        if (userCount > 0) {
+          throw setupAlreadyCompleteError();
+        }
+
+        try {
+          await transaction.setting.create({
+            data: {
+              key: SETUP_COMPLETED_SETTING_KEY,
+              valueJson: JSON.stringify({
+                completedAt: new Date().toISOString(),
+              }),
+            },
+          });
+        } catch (error) {
+          if (isUniqueConstraintError(error)) {
+            throw setupAlreadyCompleteError();
+          }
+
+          throw error;
+        }
+
+        return transaction.user.create({
+          data: {
+            username: body.username,
+            passwordHash,
+            requireNewDeviceApproval: body.requireNewDeviceApproval,
+            recoveryEnabled: generatedCodes.length > 0,
+            recoveryCodes: {
+              create: generatedCodes.map((code) => ({
+                codeHash: code.codeHash,
+              })),
+            },
+            activityLogs: {
+              create: {
+                action: "auth.setup",
+                outcome: "success",
+              },
             },
           },
-        },
+        });
       });
 
       const { token, session } = await createSession(
@@ -266,6 +292,24 @@ export function authRoutes(prisma: PrismaClient, config: AppConfig): Router {
         "success",
         request.ip,
         { sessionId },
+      );
+      sendSuccess(response, request, { revoked: true });
+    }),
+  );
+
+  router.post(
+    "/sessions/revoke-others",
+    ...requireApprovedSession(prisma, config),
+    asyncHandler(async (request, response) => {
+      const user = requireRequestUser(request);
+      const session = requireRequestSession(request);
+      await revokeOtherSessions(prisma, user.id, session.id);
+      await logActivity(
+        prisma,
+        user.id,
+        "auth.session.revoke_others",
+        "success",
+        request.ip,
       );
       sendSuccess(response, request, { revoked: true });
     }),
@@ -495,6 +539,21 @@ function assertStrongPassword(password: string, username: string): void {
   }
 }
 
+function setupAlreadyCompleteError(): AppError {
+  return new AppError(
+    409,
+    "SETUP_ALREADY_COMPLETE",
+    "The first admin account already exists.",
+  );
+}
+
+function isUniqueConstraintError(error: unknown): boolean {
+  return (
+    error instanceof Prisma.PrismaClientKnownRequestError &&
+    error.code === "P2002"
+  );
+}
+
 async function recordFailedLogin(
   prisma: PrismaClient,
   config: AppConfig,
@@ -503,6 +562,7 @@ async function recordFailedLogin(
 ): Promise<void> {
   const failedLoginCount = previousFailedCount + 1;
   const lockedUntil =
+    config.nodeEnv !== "development" &&
     failedLoginCount >= config.loginMaxFailures
       ? new Date(Date.now() + config.loginLockoutMinutes * 60 * 1000)
       : null;

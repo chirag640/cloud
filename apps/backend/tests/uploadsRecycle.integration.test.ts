@@ -20,6 +20,12 @@ const setupResponseSchema = z.object({
   }),
 });
 
+const errorResponseSchema = z.object({
+  error: z.object({
+    code: z.string(),
+  }),
+});
+
 const uploadResponseSchema = z.object({
   data: z.object({
     uploads: z.array(
@@ -35,6 +41,10 @@ const uploadResponseSchema = z.object({
             originalName: z.string(),
             logicalPath: z.string(),
             sha256: z.string(),
+            preview: z.object({
+              kind: z.enum(["image", "video", "audio", "pdf", "text", "none"]),
+              thumbnail: z.boolean(),
+            }),
           })
           .nullable(),
       }),
@@ -61,6 +71,7 @@ const fileResponseSchema = z.object({
     file: z.object({
       id: z.string(),
       logicalPath: z.string(),
+      collection: z.string().optional(),
     }),
   }),
 });
@@ -69,6 +80,7 @@ describe("uploads, downloads, and recycle bin", () => {
   let server: TestServer;
   let agent: ReturnType<typeof request.agent>;
   let csrfToken: string;
+  let userId: string;
 
   beforeEach(async () => {
     server = await createTestServer();
@@ -83,7 +95,7 @@ describe("uploads, downloads, and recycle bin", () => {
         generateRecoveryCodes: false,
       })
       .expect(201);
-    setupResponseSchema.parse(setup.body as unknown);
+    userId = setupResponseSchema.parse(setup.body as unknown).data.user.id;
   });
 
   afterEach(async () => {
@@ -96,6 +108,7 @@ describe("uploads, downloads, and recycle bin", () => {
     const uploaded = upload.data.uploads[0];
     expect(uploaded?.file?.logicalPath).toBe("/hello.txt");
     expect(uploaded?.file?.sha256).toBe(sha256(content));
+    expect(uploaded?.file?.preview.kind).toBe("text");
 
     const duplicate = await agent
       .post("/api/v1/uploads/check-duplicate")
@@ -144,6 +157,67 @@ describe("uploads, downloads, and recycle bin", () => {
     expect(zipBody.length).toBeGreaterThan(20);
   });
 
+  it("rejects ZIP downloads that exceed count or byte limits before streaming", async () => {
+    const folder = await server.prisma.folder.create({
+      data: {
+        name: "Huge Export",
+        nameKey: "huge export",
+        logicalPath: "/Huge Export",
+        ownerId: userId,
+      },
+    });
+    await server.prisma.fileEntry.createMany({
+      data: Array.from({ length: 1001 }, (_value, index) => ({
+        internalName: `zip-count-${index}.txt`,
+        originalName: `count-${index}.txt`,
+        nameKey: `count-${index}.txt`,
+        logicalPath: `/Huge Export/count-${index}.txt`,
+        physicalRelativePath: `seed/zip-count-${index}.txt`,
+        mimeType: "text/plain",
+        extension: ".txt",
+        size: 1n,
+        sha256: index.toString(16).padStart(64, "0"),
+        parentId: folder.id,
+        ownerId: userId,
+        thumbnailStatus: "not_applicable",
+      })),
+    });
+
+    const tooMany = await agent
+      .post("/api/v1/downloads/zip")
+      .set("x-csrf-token", csrfToken)
+      .send({ folderIds: [folder.id] })
+      .expect(413);
+    expect(errorResponseSchema.parse(tooMany.body as unknown).error.code).toBe(
+      "ZIP_TOO_MANY_FILES",
+    );
+
+    const oversized = await server.prisma.fileEntry.create({
+      data: {
+        internalName: "zip-too-large.bin",
+        originalName: "too-large.bin",
+        nameKey: "too-large.bin",
+        logicalPath: "/too-large.bin",
+        physicalRelativePath: "seed/zip-too-large.bin",
+        mimeType: "application/octet-stream",
+        extension: ".bin",
+        size: BigInt(server.config.maxUploadSizeBytes) + 1n,
+        sha256: "e".repeat(64),
+        ownerId: userId,
+        thumbnailStatus: "not_applicable",
+      },
+    });
+
+    const tooLarge = await agent
+      .post("/api/v1/downloads/zip")
+      .set("x-csrf-token", csrfToken)
+      .send({ fileIds: [oversized.id] })
+      .expect(413);
+    expect(errorResponseSchema.parse(tooLarge.body as unknown).error.code).toBe(
+      "ZIP_TOO_LARGE",
+    );
+  });
+
   it("previews common text extensions with generic upload MIME", async () => {
     const upload = await uploadFile(
       "readme.md",
@@ -158,6 +232,113 @@ describe("uploads, downloads, and recycle bin", () => {
 
     expect(preview.headers["content-type"]).toContain("text/plain");
     expect(preview.text).toBe("# HomeVault");
+  });
+
+  it("reports HEIC conversion failures without a generic server error", async () => {
+    const relativePath = path.join("seed", "broken.heic");
+    const physicalPath = path.join(server.config.originalsDir, relativePath);
+    const content = Buffer.from("not a real heic", "utf8");
+    await fs.mkdir(path.dirname(physicalPath), { recursive: true });
+    await fs.writeFile(physicalPath, content);
+
+    const file = await server.prisma.fileEntry.create({
+      data: {
+        internalName: "broken.heic",
+        originalName: "broken.heic",
+        nameKey: "broken.heic",
+        logicalPath: "/broken.heic",
+        physicalRelativePath: relativePath,
+        mimeType: "image/heic",
+        extension: ".heic",
+        size: BigInt(content.length),
+        sha256: sha256(content),
+        ownerId: userId,
+        collection: "gallery",
+        thumbnailStatus: "pending",
+      },
+    });
+
+    const response = await agent
+      .get(`/api/v1/previews/files/${file.id}`)
+      .expect(422);
+    expect(errorResponseSchema.parse(response.body as unknown).error.code).toBe(
+      "PREVIEW_CONVERSION_FAILED",
+    );
+  });
+
+  it("rejects unsupported upload collection values", async () => {
+    const response = await agent
+      .post("/api/v1/uploads")
+      .query({ collection: "archive" })
+      .set("x-csrf-token", csrfToken)
+      .attach("files", Buffer.from("hello", "utf8"), {
+        filename: "hello.txt",
+        contentType: "text/plain",
+      })
+      .expect(400);
+
+    expect(errorResponseSchema.parse(response.body as unknown).error.code).toBe(
+      "VALIDATION_FAILED",
+    );
+  });
+
+  it("serves uploaded HTML previews as inert text with a restrictive CSP", async () => {
+    const content = Buffer.from(
+      "<!doctype html><script>window.top.__owned = true</script>",
+      "utf8",
+    );
+    const upload = await uploadFile("attack.html", content, "text/html");
+    const fileId = requireUploadedFileId(upload.data.uploads[0]?.file);
+
+    const preview = await agent
+      .get(`/api/v1/previews/files/${fileId}`)
+      .expect(200);
+
+    expect(preview.headers["content-type"]).toContain("text/plain");
+    expect(preview.headers["content-security-policy"]).toContain(
+      "script-src 'none'",
+    );
+    expect(preview.headers["content-security-policy"]).toContain(
+      "frame-ancestors 'self'",
+    );
+    expect(preview.text).toBe(content.toString("utf8"));
+  });
+
+  it("preserves folder paths from directory uploads", async () => {
+    const first = await uploadFile(
+      "Camera Roll/July/one.txt",
+      Buffer.from("one", "utf8"),
+      "text/plain",
+    );
+    const second = await uploadFile(
+      "Camera Roll/July/two.txt",
+      Buffer.from("two", "utf8"),
+      "text/plain",
+    );
+
+    expect(first.data.uploads[0]?.file?.logicalPath).toBe(
+      "/Camera Roll/July/one.txt",
+    );
+    expect(second.data.uploads[0]?.file?.logicalPath).toBe(
+      "/Camera Roll/July/two.txt",
+    );
+
+    const july = await server.prisma.folder.findFirstOrThrow({
+      where: { logicalPath: "/Camera Roll/July", deletedAt: null },
+    });
+    const files = await server.prisma.fileEntry.findMany({
+      where: { parentId: july.id, deletedAt: null },
+      orderBy: { originalName: "asc" },
+    });
+    expect(files.map((file) => file.originalName)).toEqual([
+      "one.txt",
+      "two.txt",
+    ]);
+    expect(
+      await server.prisma.fileEntry.count({
+        where: { parentId: null, deletedAt: null },
+      }),
+    ).toBe(0);
   });
 
   it("moves deleted files to recycle bin and restores them safely", async () => {
@@ -204,6 +385,43 @@ describe("uploads, downloads, and recycle bin", () => {
     ).resolves.toBeTruthy();
   });
 
+  it("preserves gallery collection when deleting and restoring files", async () => {
+    const uploaded = (
+      await uploadFile(
+        "clip.mp4",
+        Buffer.from("fake video data", "utf8"),
+        "video/mp4",
+        "keep",
+        "gallery",
+      )
+    ).data.uploads[0]?.file;
+    const fileId = requireUploadedFileId(uploaded);
+
+    await agent
+      .delete(`/api/v1/files/${fileId}`)
+      .set("x-csrf-token", csrfToken)
+      .expect(200);
+    await expect(
+      server.prisma.fileEntry.findUniqueOrThrow({ where: { id: fileId } }),
+    ).resolves.toMatchObject({ collection: "gallery" });
+
+    const restored = await agent
+      .post(`/api/v1/recycle-bin/${fileId}/restore`)
+      .set("x-csrf-token", csrfToken)
+      .send({ type: "file" })
+      .expect(200);
+
+    expect(
+      fileResponseSchema.parse(restored.body as unknown).data.file,
+    ).toEqual(
+      expect.objectContaining({
+        id: fileId,
+        collection: "gallery",
+        logicalPath: "/clip.mp4",
+      }),
+    );
+  });
+
   it("permanently deletes recycled files", async () => {
     const uploaded = (
       await uploadFile(
@@ -232,11 +450,13 @@ describe("uploads, downloads, and recycle bin", () => {
     content: Buffer,
     contentType: string,
     duplicateAction: "keep" | "cancel" = "keep",
+    collection: "files" | "gallery" = "files",
   ): Promise<z.infer<typeof uploadResponseSchema>> {
     const response = await agent
       .post("/api/v1/uploads")
-      .query({ duplicateAction })
+      .query({ duplicateAction, collection })
       .set("x-csrf-token", csrfToken)
+      .field("paths", filename)
       .attach("files", content, { filename, contentType })
       .expect(201);
     return uploadResponseSchema.parse(response.body as unknown);

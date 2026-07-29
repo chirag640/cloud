@@ -36,6 +36,14 @@ const fileResponseSchema = z.object({
     file: z.object({
       id: z.string(),
       logicalPath: z.string(),
+      collection: z.string().optional(),
+      thumbnailStatus: z.string().optional(),
+      preview: z
+        .object({
+          kind: z.enum(["image", "video", "audio", "pdf", "text", "none"]),
+          thumbnail: z.boolean(),
+        })
+        .optional(),
     }),
   }),
 });
@@ -54,6 +62,16 @@ const listResponseSchema = z.object({
 const searchResponseSchema = z.object({
   data: z.object({
     folders: z.array(z.object({ id: z.string() })),
+    files: z.array(
+      z.object({
+        id: z.string(),
+        collection: z.string(),
+        preview: z.object({
+          kind: z.enum(["image", "video", "audio", "pdf", "text", "none"]),
+          thumbnail: z.boolean(),
+        }),
+      }),
+    ),
   }),
 });
 
@@ -181,6 +199,7 @@ describe("file and folder routes", () => {
         {
           internalName: "folder-size-root.txt",
           originalName: "root.txt",
+          nameKey: "root.txt",
           logicalPath: "/Projects/root.txt",
           physicalRelativePath: "seed/root.txt",
           mimeType: "text/plain",
@@ -193,6 +212,7 @@ describe("file and folder routes", () => {
         {
           internalName: "folder-size-child.txt",
           originalName: "child.txt",
+          nameKey: "child.txt",
           logicalPath: "/Projects/Archive/child.txt",
           physicalRelativePath: "seed/child.txt",
           mimeType: "text/plain",
@@ -246,6 +266,7 @@ describe("file and folder routes", () => {
       data: {
         internalName: "seed-original.txt",
         originalName: "original.txt",
+        nameKey: "original.txt",
         logicalPath: "/original.txt",
         physicalRelativePath,
         mimeType: "text/plain",
@@ -261,9 +282,12 @@ describe("file and folder routes", () => {
       .set("x-csrf-token", csrfToken)
       .send({ name: "notes.txt" })
       .expect(200);
-    expect(
-      fileResponseSchema.parse(renamed.body as unknown).data.file.logicalPath,
-    ).toBe("/notes.txt");
+    const renamedBody = fileResponseSchema.parse(renamed.body as unknown);
+    expect(renamedBody.data.file.logicalPath).toBe("/notes.txt");
+    expect(renamedBody.data.file.preview).toEqual({
+      kind: "text",
+      thumbnail: false,
+    });
 
     const moved = await agent
       .post(`/api/v1/files/${file.id}/move`)
@@ -285,6 +309,8 @@ describe("file and folder routes", () => {
     const copiedRecord = await server.prisma.fileEntry.findUniqueOrThrow({
       where: { id: copiedBody.data.file.id },
     });
+    expect(copiedRecord.collection).toBe("files");
+    expect(copiedRecord.thumbnailStatus).toBe("not_applicable");
     await expect(
       fs.stat(
         path.join(
@@ -293,6 +319,148 @@ describe("file and folder routes", () => {
         ),
       ),
     ).resolves.toBeTruthy();
+  });
+
+  it("preserves collection and thumbnail state when copying gallery files and folders", async () => {
+    const folder = await agent
+      .post("/api/v1/folders")
+      .set("x-csrf-token", csrfToken)
+      .send({ name: "Gallery Clips" })
+      .expect(201);
+    const folderId = folderResponseSchema.parse(folder.body as unknown).data
+      .folder.id;
+    const physicalRelativePath = path.join("seed", "clip.mp4");
+    const physicalPath = path.join(
+      server.config.originalsDir,
+      physicalRelativePath,
+    );
+    await fs.mkdir(path.dirname(physicalPath), { recursive: true });
+    await fs.writeFile(physicalPath, "fake video data", "utf8");
+
+    const file = await server.prisma.fileEntry.create({
+      data: {
+        internalName: "seed-gallery-clip.mp4",
+        originalName: "clip.mp4",
+        nameKey: "clip.mp4",
+        logicalPath: "/Gallery Clips/clip.mp4",
+        physicalRelativePath,
+        mimeType: "video/mp4",
+        extension: ".mp4",
+        size: BigInt(15),
+        sha256: "d".repeat(64),
+        parentId: folderId,
+        ownerId: userId,
+        collection: "gallery",
+        thumbnailStatus: "not_applicable",
+      },
+    });
+
+    const copiedFile = await agent
+      .post(`/api/v1/files/${file.id}/copy`)
+      .set("x-csrf-token", csrfToken)
+      .send({ targetParentId: null, name: "clip-copy.mp4" })
+      .expect(201);
+    const copiedFileBody = fileResponseSchema.parse(copiedFile.body as unknown);
+    expect(copiedFileBody.data.file.collection).toBe("gallery");
+    expect(copiedFileBody.data.file.thumbnailStatus).toBe("not_applicable");
+
+    const movedTarget = await agent
+      .post("/api/v1/folders")
+      .set("x-csrf-token", csrfToken)
+      .send({ name: "Moved Gallery Clips" })
+      .expect(201);
+    const movedTargetId = folderResponseSchema.parse(
+      movedTarget.body as unknown,
+    ).data.folder.id;
+    const movedFile = await agent
+      .post(`/api/v1/files/${copiedFileBody.data.file.id}/move`)
+      .set("x-csrf-token", csrfToken)
+      .send({ targetParentId: movedTargetId })
+      .expect(200);
+    const movedFileBody = fileResponseSchema.parse(movedFile.body as unknown);
+    expect(movedFileBody.data.file.collection).toBe("gallery");
+    expect(movedFileBody.data.file.logicalPath).toBe(
+      "/Moved Gallery Clips/clip-copy.mp4",
+    );
+
+    const copiedFolder = await agent
+      .post(`/api/v1/folders/${folderId}/copy`)
+      .set("x-csrf-token", csrfToken)
+      .send({ targetParentId: null, name: "Gallery Clips Copy" })
+      .expect(201);
+    const copiedFolderId = folderResponseSchema.parse(
+      copiedFolder.body as unknown,
+    ).data.folder.id;
+    const copiedChild = await server.prisma.fileEntry.findFirstOrThrow({
+      where: { parentId: copiedFolderId, originalName: "clip.mp4" },
+    });
+    expect(copiedChild.collection).toBe("gallery");
+    expect(copiedChild.thumbnailStatus).toBe("not_applicable");
+  });
+
+  it("filters global search by collection and returns preview capabilities", async () => {
+    await server.prisma.fileEntry.createMany({
+      data: [
+        {
+          internalName: "search-files-logo.txt",
+          originalName: "logo.txt",
+          nameKey: "logo.txt",
+          logicalPath: "/logo.txt",
+          physicalRelativePath: "seed/search-files-logo.txt",
+          mimeType: "text/plain",
+          extension: ".txt",
+          size: 4n,
+          sha256: "1".repeat(64),
+          ownerId: userId,
+          collection: "files",
+          thumbnailStatus: "not_applicable",
+        },
+        {
+          internalName: "search-gallery-logo.jpg",
+          originalName: "logo.jpg",
+          nameKey: "logo.jpg",
+          logicalPath: "/logo.jpg",
+          physicalRelativePath: "seed/search-gallery-logo.jpg",
+          mimeType: "image/jpeg",
+          extension: ".jpg",
+          size: 8n,
+          sha256: "2".repeat(64),
+          ownerId: userId,
+          collection: "gallery",
+          thumbnailStatus: "ready",
+          thumbnailRelativePath: "seed/search-gallery-logo.webp",
+        },
+      ],
+    });
+
+    const gallerySearch = await agent
+      .get("/api/v1/search")
+      .query({ q: "logo", collection: "gallery" })
+      .expect(200);
+    const galleryBody = searchResponseSchema.parse(
+      gallerySearch.body as unknown,
+    ).data;
+    expect(galleryBody.folders).toHaveLength(0);
+    expect(galleryBody.files).toEqual([
+      expect.objectContaining({
+        collection: "gallery",
+        preview: { kind: "image", thumbnail: true },
+      }),
+    ]);
+
+    const filesSearch = await agent
+      .get("/api/v1/search")
+      .query({ q: "logo", collection: "files" })
+      .expect(200);
+    const filesBody = searchResponseSchema.parse(
+      filesSearch.body as unknown,
+    ).data;
+    expect(filesBody.files).toEqual([
+      expect.objectContaining({
+        collection: "files",
+        preview: { kind: "text", thumbnail: false },
+      }),
+    ]);
   });
 });
 

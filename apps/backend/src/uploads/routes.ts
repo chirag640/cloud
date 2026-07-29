@@ -10,7 +10,7 @@ import { Router } from "express";
 import type { Request } from "express";
 import { z } from "zod";
 import type { AppConfig } from "../config/env.js";
-import { validateUserFilename } from "../config/paths.js";
+import { PathSafetyError, validateUserFilename } from "../config/paths.js";
 import { requireApprovedSession } from "../auth/session.js";
 import { AppError } from "../http/errors.js";
 import { asyncHandler } from "../http/asyncHandler.js";
@@ -27,16 +27,26 @@ import {
 } from "../storage/fileStore.js";
 import {
   assertSiblingNameAvailable,
+  getUniqueSiblingName,
   getParentContext,
   joinLogicalPath,
+  mapSiblingNameConstraintError,
   parseParentId,
+  siblingNameKey,
 } from "../files/hierarchy.js";
+import type { ParentContext } from "../files/hierarchy.js";
 import { serializeFile } from "../files/serializers.js";
 import { scheduleThumbnailGeneration } from "../media/thumbnails.js";
 
 const duplicateCheckSchema = z.object({
   sha256: z.string().regex(/^[a-fA-F0-9]{64}$/u),
   size: z.union([z.number().int().nonnegative(), z.string().regex(/^\d+$/u)]),
+});
+
+const uploadQuerySchema = z.object({
+  parentId: z.string().optional(),
+  duplicateAction: z.enum(["keep", "cancel"]).default("keep"),
+  collection: z.enum(["files", "gallery"]).default("files"),
 });
 
 interface UploadedFileResult {
@@ -49,6 +59,11 @@ interface UploadedFileResult {
     size: string;
   }>;
   cancelled: boolean;
+}
+
+interface RequestByteBudget {
+  maxBytes: number;
+  bytesReceived: number;
 }
 
 export function uploadRoutes(prisma: PrismaClient, config: AppConfig): Router {
@@ -88,16 +103,16 @@ export function uploadRoutes(prisma: PrismaClient, config: AppConfig): Router {
         config,
         request.headers["content-length"],
       );
-      const parentId = parseParentId(request.query.parentId);
-      const duplicateAction =
-        request.query.duplicateAction === "cancel" ? "cancel" : "keep";
+      const query = uploadQuerySchema.parse(request.query);
+      const parentId = parseParentId(query.parentId);
       const results = await receiveMultipartUpload(
         prisma,
         config,
         userId,
         request,
         parentId,
-        duplicateAction,
+        query.duplicateAction,
+        query.collection,
       );
 
       sendSuccess(
@@ -126,15 +141,22 @@ async function receiveMultipartUpload(
   request: Request,
   parentId: string | null,
   duplicateAction: "keep" | "cancel",
+  collection: "files" | "gallery",
 ): Promise<UploadedFileResult[]> {
   const busboy = Busboy({
     headers: request.headers,
+    preservePath: true,
     limits: {
       fileSize: config.maxUploadSizeBytes,
       files: 100,
     },
   });
   const filePromises: Array<Promise<UploadedFileResult>> = [];
+  const pendingPaths: string[] = [];
+  const requestByteBudget: RequestByteBudget = {
+    maxBytes: config.maxUploadSizeBytes,
+    bytesReceived: 0,
+  };
 
   return new Promise<UploadedFileResult[]>((resolve, reject) => {
     let rejected = false;
@@ -150,6 +172,12 @@ async function receiveMultipartUpload(
       }
     };
 
+    busboy.on("field", (fieldName: string, value: string) => {
+      if (fieldName === "paths") {
+        pendingPaths.push(value);
+      }
+    });
+
     busboy.on("file", (_fieldName: string, fileStream, info: FileInfo) => {
       const promise = handleFilePart(
         prisma,
@@ -157,8 +185,11 @@ async function receiveMultipartUpload(
         userId,
         parentId,
         duplicateAction,
+        collection,
         fileStream,
         info,
+        pendingPaths.shift() ?? info.filename,
+        requestByteBudget,
       ).catch((error: unknown) => {
         fileStream.resume();
         throw error;
@@ -205,11 +236,23 @@ async function handleFilePart(
   userId: string,
   parentId: string | null,
   duplicateAction: "keep" | "cancel",
+  collection: "files" | "gallery",
   fileStream: NodeJS.ReadableStream,
   info: FileInfo,
+  submittedPath: string,
+  requestByteBudget: RequestByteBudget,
 ): Promise<UploadedFileResult> {
-  const originalName = validateUserFilename(path.basename(info.filename));
-  const parent = await getParentContext(prisma, userId, parentId);
+  const uploadPath = uploadPathParts(submittedPath);
+  const originalName = uploadPath.at(-1);
+  if (!originalName) {
+    throw new PathSafetyError("Filename length is invalid.");
+  }
+  const parent = await getOrCreateUploadParent(
+    prisma,
+    userId,
+    parentId,
+    uploadPath.slice(0, -1),
+  );
   const upload = await prisma.upload.create({
     data: {
       userId,
@@ -228,6 +271,7 @@ async function handleFilePart(
       upload.tempRelativePath,
       fileStream,
       config.maxUploadSizeBytes,
+      requestByteBudget,
     );
     const duplicateMatches = await findDuplicateMatches(
       prisma,
@@ -256,16 +300,38 @@ async function handleFilePart(
       };
     }
 
-    await assertSiblingNameAvailable(
-      prisma,
-      userId,
-      parent.parentId,
-      originalName,
-    );
+    let finalName = originalName;
+    if (duplicateAction === "keep") {
+      finalName = await getUniqueSiblingName(
+        prisma,
+        userId,
+        parent.parentId,
+        originalName,
+      );
+    } else {
+      await assertSiblingNameAvailable(
+        prisma,
+        userId,
+        parent.parentId,
+        originalName,
+      );
+    }
+
     const detected = await fileTypeFromFile(
       resolveTempPath(config, upload.tempRelativePath),
     );
-    const internal = createInternalStorageName(originalName);
+    const mimeType = detected?.mime ?? sanitizeMimeType(info.mimeType);
+    const extension = detected?.ext
+      ? `.${detected.ext}`
+      : normalizedExtension(finalName);
+    if (collection === "gallery" && !isGalleryUpload(mimeType, extension)) {
+      throw new AppError(
+        415,
+        "GALLERY_MEDIA_ONLY",
+        "Gallery uploads must be images or videos.",
+      );
+    }
+    const internal = createInternalStorageName(finalName);
     const persistedRelativePath = internal.physicalRelativePath;
     finalRelativePath = persistedRelativePath;
     await moveTempToOriginal(
@@ -278,18 +344,18 @@ async function handleFilePart(
       const file = await transaction.fileEntry.create({
         data: {
           internalName: internal.internalName,
-          originalName,
-          logicalPath: joinLogicalPath(parent.parentPath, originalName),
+          originalName: finalName,
+          nameKey: siblingNameKey(finalName),
+          logicalPath: joinLogicalPath(parent.parentPath, finalName),
           physicalRelativePath: persistedRelativePath,
-          mimeType: detected?.mime ?? sanitizeMimeType(info.mimeType),
-          extension: detected?.ext
-            ? `.${detected.ext}`
-            : normalizedExtension(originalName),
+          mimeType,
+          extension,
           size: BigInt(bytesReceived),
           sha256,
           parentId: parent.parentId,
           ownerId: userId,
-          thumbnailStatus: detected?.mime.startsWith("image/")
+          collection,
+          thumbnailStatus: mimeType.startsWith("image/")
             ? "pending"
             : "not_applicable",
         },
@@ -326,15 +392,81 @@ async function handleFilePart(
       await removeStoredFileIfExists(config, finalRelativePath);
     }
 
+    const mappedError = mapSiblingNameConstraintError(error);
+
     await prisma.upload.update({
       where: { id: upload.id },
       data: {
         status: "failed",
-        errorCode: error instanceof AppError ? error.code : "UPLOAD_FAILED",
+        errorCode:
+          mappedError instanceof AppError ? mappedError.code : "UPLOAD_FAILED",
       },
     });
-    throw error;
+    throw mappedError;
   }
+}
+
+async function getOrCreateUploadParent(
+  prisma: PrismaClient,
+  ownerId: string,
+  rootParentId: string | null,
+  folderNames: string[],
+): Promise<ParentContext> {
+  let parent = await getParentContext(prisma, ownerId, rootParentId);
+
+  for (const name of folderNames) {
+    const key = siblingNameKey(name);
+    const existing = await prisma.folder.findFirst({
+      where: {
+        ownerId,
+        parentId: parent.parentId,
+        deletedAt: null,
+        nameKey: key,
+      },
+      select: { id: true, logicalPath: true },
+    });
+
+    if (existing) {
+      parent = { parentId: existing.id, parentPath: existing.logicalPath };
+      continue;
+    }
+
+    await assertSiblingNameAvailable(prisma, ownerId, parent.parentId, name);
+    const folder = await prisma.folder.create({
+      data: {
+        name,
+        nameKey: key,
+        logicalPath: joinLogicalPath(parent.parentPath, name),
+        parentId: parent.parentId,
+        ownerId,
+      },
+    });
+    parent = { parentId: folder.id, parentPath: folder.logicalPath };
+  }
+
+  return parent;
+}
+
+function uploadPathParts(filename: string): string[] {
+  if (/^(?:[A-Za-z]:|[\\/])/u.test(filename)) {
+    throw new PathSafetyError("Absolute and UNC paths are not allowed.");
+  }
+
+  const parts = filename.split(/[\\/]+/u);
+  if (parts.some((part) => part.length === 0)) {
+    throw new PathSafetyError("Upload path contains an empty segment.");
+  }
+
+  return parts.map(validateUserFilename);
+}
+
+function isGalleryUpload(mimeType: string, extension: string | null): boolean {
+  return (
+    mimeType.startsWith("image/") ||
+    mimeType.startsWith("video/") ||
+    extension === ".heic" ||
+    extension === ".heif"
+  );
 }
 
 async function writeUploadToTemp(
@@ -342,12 +474,14 @@ async function writeUploadToTemp(
   tempRelativePath: string,
   fileStream: NodeJS.ReadableStream,
   maxBytes: number,
+  requestByteBudget: RequestByteBudget,
 ): Promise<{ bytesReceived: number; sha256: string }> {
   const hash = crypto.createHash("sha256");
   let bytesReceived = 0;
   const counter = new Transform({
     transform(chunk: Buffer, _encoding, callback) {
       bytesReceived += chunk.length;
+      requestByteBudget.bytesReceived += chunk.length;
 
       if (bytesReceived > maxBytes) {
         callback(
@@ -355,6 +489,17 @@ async function writeUploadToTemp(
             413,
             "UPLOAD_TOO_LARGE",
             "Uploaded file exceeds the configured size limit.",
+          ),
+        );
+        return;
+      }
+
+      if (requestByteBudget.bytesReceived > requestByteBudget.maxBytes) {
+        callback(
+          new AppError(
+            413,
+            "UPLOAD_REQUEST_TOO_LARGE",
+            "Upload request exceeds the configured size limit.",
           ),
         );
         return;

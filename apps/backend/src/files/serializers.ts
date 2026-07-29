@@ -1,5 +1,6 @@
 import type { FileEntry, Folder, Session } from "@prisma/client";
 import type { FolderStats } from "./folderStats.js";
+import { serializePreviewCapability } from "./previewCapabilities.js";
 
 export function serializeFolder(folder: Folder, stats?: FolderStats): object {
   return {
@@ -29,8 +30,10 @@ export function serializeFile(file: FileEntry): object {
     parentId: file.parentId,
     originalParentId: file.originalParentId,
     ownerId: file.ownerId,
+    collection: file.collection,
     deletedAt: file.deletedAt,
     thumbnailStatus: file.thumbnailStatus,
+    preview: serializePreviewCapability(file),
     createdAt: file.createdAt,
     updatedAt: file.updatedAt,
   };

@@ -8,6 +8,7 @@ import {
   permanentlyDeleteFile,
   permanentlyDeleteFolder,
 } from "../recycle/recycleService.js";
+import { schedulePendingThumbnailGeneration } from "../media/thumbnails.js";
 
 const ABANDONED_UPLOAD_AGE_MS = 24 * 60 * 60 * 1000;
 
@@ -16,6 +17,7 @@ export interface MaintenanceResult {
   tempFilesRemoved: number;
   expiredRecycleFilesDeleted: number;
   expiredRecycleFoldersDeleted: number;
+  pendingThumbnailsQueued: number;
 }
 
 export async function runStartupMaintenance(
@@ -25,12 +27,17 @@ export async function runStartupMaintenance(
 ): Promise<MaintenanceResult> {
   const abandoned = await cleanupAbandonedUploads(config, prisma, now);
   const expired = await cleanupExpiredRecycleBin(config, prisma, now);
+  const pendingThumbnailsQueued = await schedulePendingThumbnailGeneration(
+    prisma,
+    config,
+  );
 
   return {
     abandonedUploadsMarkedFailed: abandoned.uploadsMarkedFailed,
     tempFilesRemoved: abandoned.tempFilesRemoved,
     expiredRecycleFilesDeleted: expired.filesDeleted,
     expiredRecycleFoldersDeleted: expired.foldersDeleted,
+    pendingThumbnailsQueued,
   };
 }
 

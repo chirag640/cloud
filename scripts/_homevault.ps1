@@ -196,6 +196,69 @@ function Test-TailscaleInstalled {
   return $null -ne (Get-TailscaleExe)
 }
 
+function Invoke-HomeVaultBackupRecord {
+  param(
+    [Parameter(Mandatory = $true)]
+    [string]$DestinationPath,
+
+    [Parameter(Mandatory = $true)]
+    [string]$BackupPath,
+
+    [Parameter(Mandatory = $true)]
+    [ValidateSet('started', 'completed', 'verified', 'failed')]
+    [string]$Status,
+
+    [string]$ManifestSha256 = '',
+    [string]$StartedAt = '',
+    [string]$CompletedAt = '',
+    [string]$VerifiedAt = '',
+    [string]$ErrorCode = '',
+    [string]$LogPath = ''
+  )
+
+  if ($env:HOMEVAULT_SKIP_BACKUP_HISTORY -eq '1') {
+    return
+  }
+
+  $projectRoot = Get-HomeVaultProjectRoot
+  $recordScript = Join-Path $projectRoot 'apps\backend\dist\backups\recordBackup.js'
+
+  if (-not (Test-Path -LiteralPath $recordScript)) {
+    Push-Location $projectRoot
+    try {
+      & npm.cmd run build
+      if ($LASTEXITCODE -ne 0) { throw 'Backend build failed; cannot record backup history.' }
+    } finally {
+      Pop-Location
+    }
+  }
+
+  $arguments = @(
+    $recordScript,
+    '--destination',
+    $DestinationPath,
+    '--backup',
+    $BackupPath,
+    '--status',
+    $Status
+  )
+
+  if ($ManifestSha256.Length -gt 0) { $arguments += @('--manifest', $ManifestSha256) }
+  if ($StartedAt.Length -gt 0) { $arguments += @('--startedAt', $StartedAt) }
+  if ($CompletedAt.Length -gt 0) { $arguments += @('--completedAt', $CompletedAt) }
+  if ($VerifiedAt.Length -gt 0) { $arguments += @('--verifiedAt', $VerifiedAt) }
+  if ($ErrorCode.Length -gt 0) { $arguments += @('--errorCode', $ErrorCode) }
+  if ($LogPath.Length -gt 0) { $arguments += @('--log', $LogPath) }
+
+  Push-Location $projectRoot
+  try {
+    & node @arguments
+    if ($LASTEXITCODE -ne 0) { throw 'Backup history recording failed.' }
+  } finally {
+    Pop-Location
+  }
+}
+
 function Write-HomeVaultSection {
   param([string]$Title)
   Write-Host ''

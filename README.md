@@ -1,51 +1,142 @@
 # HomeVault
 
-HomeVault is a self-hosted personal file-storage platform for a Windows laptop. It keeps files, metadata, credentials, logs, thumbnails, backups, and configuration on the user's own machine, with no paid cloud service, hosted database, external authentication provider, telemetry, ads, or third-party storage.
+**HomeVault** is a self-hosted, local-first personal file storage platform engineered for Windows. It provides full control over your files, metadata, credentials, logs, thumbnails, and backups strictly on your own machine.
 
-Current status: backend foundations, file operations, uploads/downloads, recycle bin, responsive frontend, Windows deployment scripts, backend automated coverage, and Playwright browser smoke tests are implemented. Final manual Windows/admin verification is still in progress.
+> [!NOTE]
+> **Zero Cloud Dependency**: No paid cloud services, hosted databases, external authentication providers, telemetry, ads, or third-party storage are used.
 
-## Safety Position
+---
 
-- Production backend target: `127.0.0.1:5050`.
-- Remote access target: Tailscale Serve using `tailscale serve --bg 5050`.
-- Tailscale Funnel must never be enabled.
-- LAN access must remain Private-network-only and must not bind the backend directly to public interfaces.
-- No real user storage under `D:\PersonalServer\storage` will be touched during development or tests.
+## Features
 
-## Phase Plan
+- **File Browser & Management**: Multi-folder hierarchy, drag-and-drop uploads, breadcrumbs, search, favorites, folder size calculation, and bulk operations.
+- **Media Previews & Thumbnails**: Instant thumbnail generation for images/videos and sandboxed in-browser previews for PDFs, audio, video, text, and photos.
+- **Recycle Bin**: Configurable retention auto-cleanup, collision-safe restore options, and permanent deletion.
+- **Security & Auth**: Argon2 password hashing, rate-limited login, session management, one-time recovery codes, and strict HTTP security headers (Helmet, CORS allowlist, CSRF protection).
+- **Backup & Verification**: Backup creation scripts, SQLite database integrity checks, backup history logging, and manifest verification.
+- **Remote Access (Tailscale)**: Encrypted remote access from phones or other devices via Tailscale Serve (`tailscale serve --bg 5050`) without opening router ports or enabling public Tailscale Funnel.
 
-1. Architecture, requirements, threat model, schema, API contract, dependency list, checklist.
-2. Backend foundation, configuration, database, authentication, logging, security middleware.
-3. Safe filesystem abstraction and file/folder operations.
-4. Uploads, downloads, checksums, duplicate detection, recycle bin, thumbnails, previews.
-5. Responsive frontend and mobile layouts.
-6. Backup, restore, startup, firewall, and Tailscale PowerShell scripts.
-7. Automated tests and security tests.
-8. Linting, type checking, tests, production build, audit, workflow verification.
-9. Whole-project review and fixes.
+---
 
-## Project Trackers
+## Safety Invariants
 
-- [Implementation Status](docs/IMPLEMENTATION_STATUS.md)
-- [Issues Found](docs/ISSUES_FOUND.md)
-- [Decisions](docs/DECISIONS.md)
+1. **Loopback Production Binding**: Production backend is bound strictly to `127.0.0.1:5050`.
+2. **Private Remote Access**: Remote access is permitted ONLY via Tailscale Serve (`tailscale serve --bg 5050`). Tailscale Funnel is strictly forbidden.
+3. **Storage Protection Guard**: The test and development suites contain fail-closed guards to ensure real production user data at `D:\PersonalServer\storage` is never touched during automated testing.
 
-## Documentation
+---
 
-- [Architecture](docs/ARCHITECTURE.md)
-- [Security](docs/SECURITY.md)
-- [API Contract](docs/API_CONTRACT.md)
+## Quick Start
+
+### Prerequisites
+
+- **Node.js**: v22.0.0 LTS or newer
+- **npm**: v10.0.0 or newer
+- **OS**: Windows 10 / 11
+
+### 1. Installation
+
+Clone the repository and install dependencies:
+
+```bash
+npm install
+```
+
+### 2. Database Initialization
+
+Generate the Prisma client and run local SQLite database migrations:
+
+```bash
+npm run prisma:generate
+npm run db:migrate:local
+```
+
+### 3. Running in Development Mode
+
+Run the backend API server and Vite frontend dev server in separate terminal windows:
+
+```bash
+# Terminal 1 — Start backend dev server (port 5050)
+npm run dev:backend
+
+# Terminal 2 — Start frontend dev server (port 5173)
+npm run dev:frontend
+```
+
+Open `http://127.0.0.1:5173` in your browser to access the HomeVault application.
+
+### 4. Production Build & Run
+
+Build both workspace packages for production:
+
+```bash
+# Build backend TypeScript
+npm run build
+
+# Build frontend Vite app
+npm run build:frontend
+
+# Start production server
+npm run start -w @homevault/backend
+```
+
+---
+
+## PowerShell Deployment & Remote Access Scripts
+
+HomeVault includes elevated PowerShell deployment scripts under `scripts/`:
+
+| Script                                | Purpose                                                             |
+| ------------------------------------- | ------------------------------------------------------------------- |
+| `.\scripts\setup-windows.ps1`         | Creates data directories, builds backend/frontend, runs migrations. |
+| `.\scripts\start-server.ps1`          | Launches the production HomeVault backend server.                   |
+| `.\scripts\enable-remote-access.ps1`  | Enables secure Tailscale Serve (`tailscale serve --bg 5050`).       |
+| `.\scripts\disable-remote-access.ps1` | Disables Tailscale Serve remote mapping.                            |
+| `.\scripts\backup.ps1`                | Creates a full backup archive and updates backup history.           |
+| `.\scripts\verify-backup.ps1`         | Validates backup archive manifests and SQLite integrity.            |
+
+---
+
+## Quality Gates & Verification
+
+Run the full quality gate suite to verify type checking, linting, unit tests, and production builds:
+
+```bash
+# Type checking
+npm run typecheck
+npm run typecheck:frontend
+
+# ESLint code quality
+npm run lint
+npm run lint:frontend
+
+# Automated Vitest test suites (92 total tests)
+npm run test
+npm test -w @homevault/frontend
+
+# Build validation
+npm run build
+npm run build:frontend
+```
+
+---
+
+## Project Documentation Index
+
+Detailed architecture, security policies, and user guides are organized under `docs/`:
+
+- [Architecture & Tech Stack](docs/ARCHITECTURE.md)
+- [Security & Threat Model](docs/SECURITY.md)
+- [REST API Contract](docs/API_CONTRACT.md)
 - [Database Schema](docs/DATABASE_SCHEMA.md)
-- [Dependencies](docs/DEPENDENCIES.md)
-- [Implementation Checklist](docs/IMPLEMENTATION_CHECKLIST.md)
-- [Windows Install](docs/INSTALL_WINDOWS.md)
-- [Phone Access](docs/PHONE_ACCESS.md)
-- [Backup and Restore](docs/BACKUP_RESTORE.md)
-- [Troubleshooting](docs/TROUBLESHOOTING.md)
-- [Testing](docs/TESTING.md)
-- [Remote Access](docs/REMOTE_ACCESS.md)
-- [Tailscale Setup](docs/TAILSCALE_SETUP.md)
-- [Remote Security](docs/REMOTE_SECURITY.md)
-- [Remote Troubleshooting](docs/REMOTE_TROUBLESHOOTING.md)
-- [Known Limitations](docs/KNOWN_LIMITATIONS.md)
+- [Project Audit Report](docs/PROJECT_AUDIT.md)
+- [Cleanup & Refactoring Report](docs/CLEANUP_REPORT.md)
+- [Windows Installation Guide](docs/INSTALL_WINDOWS.md)
+- [Mobile & Phone Access Guide](docs/PHONE_ACCESS.md)
+- [Tailscale Remote Access Setup](docs/TAILSCALE_SETUP.md)
+- [Backup & Disaster Recovery](docs/BACKUP_RESTORE.md)
+- [Testing & Quality Gates](docs/TESTING.md)
+- [Implementation Status Tracker](docs/IMPLEMENTATION_STATUS.md)
+- [Issues Tracker](docs/ISSUES_FOUND.md)
+- [Architecture Decisions Log](docs/DECISIONS.md)
 - [Changelog](docs/CHANGELOG.md)

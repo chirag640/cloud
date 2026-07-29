@@ -1,4 +1,4 @@
-import type { Folder, Prisma } from "@prisma/client";
+import { Prisma, type Folder } from "@prisma/client";
 import { validateUserFilename } from "../config/paths.js";
 import { AppError } from "../http/errors.js";
 import type { DbClient } from "./db.js";
@@ -19,6 +19,10 @@ export function joinLogicalPath(parentPath: string, name: string): string {
   }
 
   return `${parentPath}/${name}`;
+}
+
+export function siblingNameKey(name: string): string {
+  return validateUserFilename(name).toLowerCase();
 }
 
 export function isDescendantPath(
@@ -123,16 +127,18 @@ export async function assertSiblingNameAvailable(
   exclude?: { folderId?: string; fileId?: string },
 ): Promise<void> {
   const name = validateUserFilename(desiredName);
-  const normalized = name.toLowerCase();
+  const normalized = siblingNameKey(name);
   const folderWhere: Prisma.FolderWhereInput = {
     ownerId,
     parentId,
     deletedAt: null,
+    nameKey: normalized,
   };
   const fileWhere: Prisma.FileEntryWhereInput = {
     ownerId,
     parentId,
     deletedAt: null,
+    nameKey: normalized,
   };
 
   if (exclude?.folderId) {
@@ -143,20 +149,22 @@ export async function assertSiblingNameAvailable(
     fileWhere.id = { not: exclude.fileId };
   }
 
-  const folders = await db.folder.findMany({
-    where: folderWhere,
-    select: {
-      name: true,
-    },
-  });
-  const files = await db.fileEntry.findMany({
-    where: fileWhere,
-    select: {
-      originalName: true,
-    },
-  });
+  const [folder, file] = await Promise.all([
+    db.folder.findFirst({
+      where: folderWhere,
+      select: {
+        id: true,
+      },
+    }),
+    db.fileEntry.findFirst({
+      where: fileWhere,
+      select: {
+        id: true,
+      },
+    }),
+  ]);
 
-  if (folders.some((folder) => folder.name.toLowerCase() === normalized)) {
+  if (folder) {
     throw new AppError(
       409,
       "NAME_COLLISION",
@@ -164,13 +172,91 @@ export async function assertSiblingNameAvailable(
     );
   }
 
-  if (files.some((file) => file.originalName.toLowerCase() === normalized)) {
+  if (file) {
     throw new AppError(
       409,
       "NAME_COLLISION",
       "A file with that name already exists in this location.",
     );
   }
+}
+
+export async function getUniqueSiblingName(
+  db: DbClient,
+  ownerId: string,
+  parentId: string | null,
+  originalName: string,
+): Promise<string> {
+  const name = validateUserFilename(originalName);
+  const dotIndex = name.lastIndexOf(".");
+  const ext = dotIndex > 0 ? name.slice(dotIndex) : "";
+  const base = dotIndex > 0 ? name.slice(0, dotIndex) : name;
+
+  let candidate = name;
+  let counter = 1;
+
+  while (counter <= 1000) {
+    try {
+      await assertSiblingNameAvailable(db, ownerId, parentId, candidate);
+      return candidate;
+    } catch (error) {
+      if (error instanceof AppError && error.code === "NAME_COLLISION") {
+        candidate = `${base} (${counter})${ext}`;
+        counter++;
+      } else {
+        throw error;
+      }
+    }
+  }
+
+  return candidate;
+}
+
+export async function withSiblingNameConstraintMapping<T>(
+  operation: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await operation();
+  } catch (error) {
+    throw mapSiblingNameConstraintError(error);
+  }
+}
+
+export function mapSiblingNameConstraintError(error: unknown): unknown {
+  if (isSiblingNameConstraintError(error)) {
+    return new AppError(
+      409,
+      "NAME_COLLISION",
+      "A file or folder with that name already exists in this location.",
+    );
+  }
+
+  return error;
+}
+
+function isSiblingNameConstraintError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : "";
+
+  if (/name conflicts with active (file|folder)/i.test(message)) {
+    return true;
+  }
+
+  if (!(error instanceof Prisma.PrismaClientKnownRequestError)) {
+    return false;
+  }
+
+  if (error.code !== "P2002" && error.code !== "P2004") {
+    return false;
+  }
+
+  const target = error.meta?.target;
+  const targetText = Array.isArray(target)
+    ? target.join(" ")
+    : typeof target === "string"
+      ? target
+      : message;
+
+  return /nameKey|sibling_name|name conflicts with active/i.test(targetText);
 }
 
 export function parseParentId(value: unknown): string | null {

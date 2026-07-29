@@ -8,11 +8,14 @@ import {
   createInternalStorageName,
   removeStoredFileIfExists,
 } from "../storage/fileStore.js";
+import { scheduleThumbnailGeneration } from "../media/thumbnails.js";
 import type { DbClient } from "./db.js";
 import {
   assertSiblingNameAvailable,
   getParentContext,
   joinLogicalPath,
+  siblingNameKey,
+  withSiblingNameConstraintMapping,
 } from "./hierarchy.js";
 
 export type FileSortBy = "name" | "size" | "type" | "date";
@@ -22,8 +25,13 @@ export interface ListContentsOptions {
   parentId: string | null;
   search?: string | undefined;
   fileType?: string | undefined;
+  collection?: string | undefined;
   sortBy: FileSortBy;
   direction: SortDirection;
+}
+
+export interface SearchOptions {
+  collection?: string | undefined;
 }
 
 export async function listFolderContents(
@@ -54,6 +62,10 @@ export async function listFolderContents(
 
   if (options.fileType) {
     fileWhere.mimeType = { startsWith: options.fileType };
+  }
+
+  if (options.collection) {
+    fileWhere.collection = options.collection;
   }
 
   const [folders, files] = await Promise.all([
@@ -103,14 +115,17 @@ export async function renameFile(
     fileId: file.id,
   });
 
-  return db.fileEntry.update({
-    where: { id: file.id },
-    data: {
-      originalName: name,
-      logicalPath: joinLogicalPath(parent.parentPath, name),
-      extension: normalizedExtension(name),
-    },
-  });
+  return withSiblingNameConstraintMapping(() =>
+    db.fileEntry.update({
+      where: { id: file.id },
+      data: {
+        originalName: name,
+        nameKey: siblingNameKey(name),
+        logicalPath: joinLogicalPath(parent.parentPath, name),
+        extension: normalizedExtension(name),
+      },
+    }),
+  );
 }
 
 export async function moveFile(
@@ -129,13 +144,18 @@ export async function moveFile(
     { fileId: file.id },
   );
 
-  return db.fileEntry.update({
-    where: { id: file.id },
-    data: {
-      parentId: targetParent.parentId,
-      logicalPath: joinLogicalPath(targetParent.parentPath, file.originalName),
-    },
-  });
+  return withSiblingNameConstraintMapping(() =>
+    db.fileEntry.update({
+      where: { id: file.id },
+      data: {
+        parentId: targetParent.parentId,
+        logicalPath: joinLogicalPath(
+          targetParent.parentPath,
+          file.originalName,
+        ),
+      },
+    }),
+  );
 }
 
 export async function copyFileToParent(
@@ -162,21 +182,27 @@ export async function copyFileToParent(
     internal.physicalRelativePath,
   );
 
-  const copied = await db.fileEntry.create({
-    data: {
-      internalName: internal.internalName,
-      originalName,
-      logicalPath: joinLogicalPath(targetParent.parentPath, originalName),
-      physicalRelativePath: internal.physicalRelativePath,
-      mimeType: file.mimeType,
-      extension: normalizedExtension(originalName),
-      size: file.size,
-      sha256: file.sha256,
-      parentId: targetParent.parentId,
-      ownerId,
-      thumbnailStatus: "pending",
-    },
-  });
+  const copied = await withSiblingNameConstraintMapping(() =>
+    db.fileEntry.create({
+      data: {
+        internalName: internal.internalName,
+        originalName,
+        nameKey: siblingNameKey(originalName),
+        logicalPath: joinLogicalPath(targetParent.parentPath, originalName),
+        physicalRelativePath: internal.physicalRelativePath,
+        mimeType: file.mimeType,
+        extension: normalizedExtension(originalName),
+        size: file.size,
+        sha256: file.sha256,
+        parentId: targetParent.parentId,
+        ownerId,
+        collection: file.collection,
+        thumbnailStatus: file.mimeType.startsWith("image/")
+          ? "pending"
+          : "not_applicable",
+      },
+    }),
+  );
 
   return {
     file: copied,
@@ -195,7 +221,7 @@ export async function copyFile(
   const copiedPhysicalPaths: string[] = [];
 
   try {
-    return await prisma.$transaction(async (transaction) => {
+    const copied = await prisma.$transaction(async (transaction) => {
       const file = await getFileOrThrow(transaction, ownerId, fileId);
       const copied = await copyFileToParent(
         transaction,
@@ -208,6 +234,12 @@ export async function copyFile(
       copiedPhysicalPaths.push(copied.copiedPhysicalPath);
       return copied.file;
     });
+
+    if (copied.thumbnailStatus === "pending") {
+      scheduleThumbnailGeneration(prisma, config, copied.id);
+    }
+
+    return copied;
   } catch (error) {
     await Promise.all(
       copiedPhysicalPaths.map((relativePath) =>
@@ -222,6 +254,7 @@ export async function searchFilesAndFolders(
   db: DbClient,
   ownerId: string,
   query: string,
+  options: SearchOptions = {},
 ): Promise<{ folders: Folder[]; files: FileEntry[] }> {
   const trimmed = query.trim();
 
@@ -229,21 +262,29 @@ export async function searchFilesAndFolders(
     return { folders: [], files: [] };
   }
 
+  const fileWhere: Prisma.FileEntryWhereInput = {
+    ownerId,
+    deletedAt: null,
+    originalName: { contains: trimmed },
+  };
+
+  if (options.collection) {
+    fileWhere.collection = options.collection;
+  }
+
   const [folders, files] = await Promise.all([
-    db.folder.findMany({
-      where: {
-        ownerId,
-        deletedAt: null,
-        name: { contains: trimmed },
-      },
-      orderBy: { name: "asc" },
-    }),
+    options.collection === "gallery"
+      ? Promise.resolve([])
+      : db.folder.findMany({
+          where: {
+            ownerId,
+            deletedAt: null,
+            name: { contains: trimmed },
+          },
+          orderBy: { name: "asc" },
+        }),
     db.fileEntry.findMany({
-      where: {
-        ownerId,
-        deletedAt: null,
-        originalName: { contains: trimmed },
-      },
+      where: fileWhere,
       orderBy: { originalName: "asc" },
     }),
   ]);

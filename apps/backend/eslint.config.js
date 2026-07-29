@@ -4,7 +4,7 @@ import tseslint from "typescript-eslint";
 
 export default [
   {
-    ignores: ["dist/**", "coverage/**", "eslint.config.js"],
+    ignores: ["dist/**", "coverage/**", "eslint.config.js", "vitest.config.ts"],
   },
   js.configs.recommended,
   ...tseslint.configs.recommendedTypeChecked,

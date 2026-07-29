@@ -7,19 +7,65 @@ import { resolveExistingOriginalPath } from "../storage/fileStore.js";
 import { resolveRelativeThumbnailPath } from "./thumbnailPaths.js";
 
 const THUMBNAIL_SIZE = 320;
+const THUMBNAIL_QUEUE_CONCURRENCY = 2;
+
+interface ThumbnailJob {
+  prisma: PrismaClient;
+  config: AppConfig;
+  fileId: string;
+}
+
+const thumbnailQueue: ThumbnailJob[] = [];
+const queuedOrRunningFileIds = new Set<string>();
+const idleResolvers: Array<() => void> = [];
+let runningThumbnailJobs = 0;
 
 export function scheduleThumbnailGeneration(
   prisma: PrismaClient,
   config: AppConfig,
   fileId: string,
-): void {
-  setImmediate(() => {
-    void generateThumbnailForFile(prisma, config, fileId).catch(async () => {
-      await prisma.fileEntry.updateMany({
-        where: { id: fileId, deletedAt: null },
-        data: { thumbnailStatus: "failed" },
-      });
-    });
+): boolean {
+  if (queuedOrRunningFileIds.has(fileId)) {
+    return false;
+  }
+
+  queuedOrRunningFileIds.add(fileId);
+  thumbnailQueue.push({ prisma, config, fileId });
+  setImmediate(processThumbnailQueue);
+  return true;
+}
+
+export async function schedulePendingThumbnailGeneration(
+  prisma: PrismaClient,
+  config: AppConfig,
+): Promise<number> {
+  const pending = await prisma.fileEntry.findMany({
+    where: {
+      deletedAt: null,
+      thumbnailStatus: "pending",
+      mimeType: { startsWith: "image/" },
+    },
+    select: { id: true },
+  });
+
+  let scheduled = 0;
+
+  for (const file of pending) {
+    if (scheduleThumbnailGeneration(prisma, config, file.id)) {
+      scheduled += 1;
+    }
+  }
+
+  return scheduled;
+}
+
+export async function waitForThumbnailQueueIdle(): Promise<void> {
+  if (thumbnailQueue.length === 0 && runningThumbnailJobs === 0) {
+    return;
+  }
+
+  await new Promise<void>((resolve) => {
+    idleResolvers.push(resolve);
   });
 }
 
@@ -67,4 +113,61 @@ export async function generateThumbnailForFile(
       thumbnailRelativePath,
     },
   });
+}
+
+function processThumbnailQueue(): void {
+  while (
+    runningThumbnailJobs < THUMBNAIL_QUEUE_CONCURRENCY &&
+    thumbnailQueue.length > 0
+  ) {
+    const job = thumbnailQueue.shift();
+    if (!job) {
+      continue;
+    }
+
+    runningThumbnailJobs += 1;
+    void runThumbnailJob(job).finally(() => {
+      runningThumbnailJobs -= 1;
+      queuedOrRunningFileIds.delete(job.fileId);
+      processThumbnailQueue();
+      resolveIdleWaitersIfIdle();
+    });
+  }
+
+  resolveIdleWaitersIfIdle();
+}
+
+async function runThumbnailJob(job: ThumbnailJob): Promise<void> {
+  try {
+    await generateThumbnailForFile(job.prisma, job.config, job.fileId);
+  } catch {
+    await markThumbnailFailed(job.prisma, job.fileId);
+  }
+}
+
+async function markThumbnailFailed(
+  prisma: PrismaClient,
+  fileId: string,
+): Promise<void> {
+  try {
+    await prisma.fileEntry.updateMany({
+      where: { id: fileId, deletedAt: null },
+      data: { thumbnailStatus: "failed" },
+    });
+  } catch {
+    // The app may be shutting down or a test may have already disconnected the
+    // database. The thumbnail queue must never surface unhandled background
+    // errors after the original request has completed.
+  }
+}
+
+function resolveIdleWaitersIfIdle(): void {
+  if (thumbnailQueue.length > 0 || runningThumbnailJobs > 0) {
+    return;
+  }
+
+  const resolvers = idleResolvers.splice(0);
+  for (const resolve of resolvers) {
+    resolve();
+  }
 }

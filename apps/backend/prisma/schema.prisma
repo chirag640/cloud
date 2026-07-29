@@ -63,6 +63,7 @@ model RecoveryCode {
 model Folder {
   id               String      @id @default(cuid())
   name             String
+  nameKey          String      @default("")
   logicalPath      String
   parentId         String?
   originalParentId String?
@@ -77,12 +78,15 @@ model Folder {
   favorites        Favorite[]
 
   @@index([ownerId, parentId, deletedAt])
+  @@index([ownerId, parentId, nameKey, deletedAt])
+  @@index([ownerId, logicalPath, deletedAt])
 }
 
 model FileEntry {
   id                    String     @id @default(cuid())
   internalName          String     @unique
   originalName          String
+  nameKey               String     @default("")
   logicalPath           String
   physicalRelativePath  String
   mimeType              String
@@ -92,6 +96,7 @@ model FileEntry {
   parentId              String?
   originalParentId      String?
   ownerId               String
+  collection            String     @default("files")
   deletedAt             DateTime?
   thumbnailStatus       String     @default("pending")
   thumbnailRelativePath String?
@@ -102,6 +107,9 @@ model FileEntry {
   favorites             Favorite[]
 
   @@index([ownerId, parentId, deletedAt])
+  @@index([ownerId, parentId, nameKey, deletedAt])
+  @@index([ownerId, logicalPath, deletedAt])
+  @@index([ownerId, collection, deletedAt])
   @@index([sha256, size])
   @@index([originalName])
 }

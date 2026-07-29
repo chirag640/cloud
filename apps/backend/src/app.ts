@@ -13,13 +13,17 @@ import { uploadRoutes } from "./uploads/routes.js";
 import { downloadRoutes } from "./downloads/routes.js";
 import { recycleRoutes } from "./recycle/routes.js";
 import { dashboardRoutes } from "./dashboard/routes.js";
+import { backupRoutes } from "./backups/routes.js";
+import {
+  createPowerShellBackupJobRunner,
+  type BackupJobRunner,
+} from "./backups/jobs.js";
 import { contextMiddleware } from "./middleware/context.js";
 import { csrfProtection } from "./security/csrf.js";
 import { securityMiddleware } from "./security/http.js";
 import { requestIdMiddleware } from "./http/requestId.js";
 import { errorHandler, notFoundHandler } from "./http/errors.js";
 import { systemRoutes } from "./system/routes.js";
-import { getSafeNetworkInfo } from "./system/network.js";
 import { sendSuccess } from "./http/response.js";
 
 type PinoHttpFactory = (options: {
@@ -32,12 +36,19 @@ type PinoHttpFactory = (options: {
 const require = createRequire(import.meta.url);
 const pinoHttp = require("pino-http") as PinoHttpFactory;
 
+export interface CreateAppOptions {
+  backupJobRunner?: BackupJobRunner;
+}
+
 export function createApp(
   config: AppConfig,
   prisma: PrismaClient,
   logger: pino.Logger,
+  options: CreateAppOptions = {},
 ): express.Express {
   const app = express();
+  const backupJobRunner =
+    options.backupJobRunner ?? createPowerShellBackupJobRunner();
 
   if (config.trustProxyLoopback) {
     app.set("trust proxy", "loopback");
@@ -67,10 +78,8 @@ export function createApp(
   app.use("/api/v1", downloadRoutes(prisma, config));
   app.use("/api/v1", recycleRoutes(prisma, config));
   app.use("/api/v1/dashboard", dashboardRoutes(prisma, config));
+  app.use("/api/v1/backups", backupRoutes(prisma, config, backupJobRunner));
   app.use("/api/v1/system", systemRoutes(prisma, config));
-  app.get("/api/system/network-info", (request, response) => {
-    sendSuccess(response, request, getSafeNetworkInfo(config.port));
-  });
 
   serveFrontendIfBuilt(app);
 

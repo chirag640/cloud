@@ -39,15 +39,26 @@ export function allowSelfFraming(): RequestHandler {
   return (_request, response, next) => {
     // Override X-Frame-Options (legacy header)
     response.setHeader("X-Frame-Options", "SAMEORIGIN");
-    // Override the frame-ancestors directive in CSP
+    // Preview routes must be frameable by the app, but uploaded content must
+    // still be inert: no scripts, plugins, forms, or nested frames.
     response.setHeader(
       "Content-Security-Policy",
-      "frame-ancestors 'self'",
+      [
+        "default-src 'none'",
+        "script-src 'none'",
+        "object-src 'none'",
+        "base-uri 'none'",
+        "form-action 'none'",
+        "frame-src 'none'",
+        "frame-ancestors 'self'",
+        "img-src 'self' data: blob:",
+        "media-src 'self' blob:",
+        "style-src 'self' 'unsafe-inline'",
+      ].join("; "),
     );
     next();
   };
 }
-
 
 function corsOptions(config: AppConfig): CorsOptionsDelegate {
   return (request, callback) => {
@@ -107,7 +118,10 @@ function normalizeHost(host: string): string {
 export function loginRateLimit(config: AppConfig): RequestHandler {
   return rateLimit({
     windowMs: config.loginLockoutMinutes * 60 * 1000,
-    limit: Math.max(config.loginMaxFailures * 4, 20),
+    limit:
+      config.nodeEnv === "development"
+        ? 1000
+        : Math.max(config.loginMaxFailures * 4, 20),
     standardHeaders: true,
     legacyHeaders: false,
     message: {

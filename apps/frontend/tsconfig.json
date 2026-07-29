@@ -9,5 +9,11 @@
     "noEmit": true,
     "types": ["vite/client", "react", "react-dom", "node", "@playwright/test"]
   },
-  "include": ["src/**/*.ts", "src/**/*.tsx", "e2e/**/*.ts", "eslint.config.js"]
+  "include": [
+    "src/**/*.ts",
+    "src/**/*.tsx",
+    "e2e/**/*.ts",
+    "eslint.config.js",
+    "vite.config.ts"
+  ]
 }

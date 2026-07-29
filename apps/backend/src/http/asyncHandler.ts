@@ -5,9 +5,13 @@ export function asyncHandler(
     request: Request,
     response: Response,
     next: NextFunction,
-  ) => Promise<void>,
+  ) => Promise<void> | void,
 ): RequestHandler {
   return (request, response, next) => {
-    void handler(request, response, next).catch(next);
+    try {
+      void Promise.resolve(handler(request, response, next)).catch(next);
+    } catch (error) {
+      next(error);
+    }
   };
 }

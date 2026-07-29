@@ -10,6 +10,7 @@ import {
   assertSiblingNameAvailable,
   getParentContext,
   joinLogicalPath,
+  withSiblingNameConstraintMapping,
 } from "../files/hierarchy.js";
 
 export interface RecycleBinContents {
@@ -153,15 +154,17 @@ export async function restoreFileFromRecycle(
   await moveRecycleToOriginal(config, file.physicalRelativePath);
 
   try {
-    return await prisma.fileEntry.update({
-      where: { id: file.id },
-      data: {
-        deletedAt: null,
-        parentId: parent.parentId,
-        originalParentId: null,
-        logicalPath: joinLogicalPath(parent.parentPath, file.originalName),
-      },
-    });
+    return await withSiblingNameConstraintMapping(() =>
+      prisma.fileEntry.update({
+        where: { id: file.id },
+        data: {
+          deletedAt: null,
+          parentId: parent.parentId,
+          originalParentId: null,
+          logicalPath: joinLogicalPath(parent.parentPath, file.originalName),
+        },
+      }),
+    );
   } catch (error) {
     await moveOriginalToRecycle(config, file.physicalRelativePath);
     throw error;
@@ -203,32 +206,36 @@ export async function restoreFolderFromRecycle(
       movedFiles.push(file.physicalRelativePath);
     }
 
-    return await prisma.$transaction(async (transaction) => {
-      for (const item of folders) {
-        await transaction.folder.update({
-          where: { id: item.id },
-          data: {
-            deletedAt: null,
-            originalParentId: null,
-            parentId: item.id === folder.id ? parent.parentId : item.parentId,
-            logicalPath: item.logicalPath.replace(oldPath, newPath),
-          },
-        });
-      }
+    return await withSiblingNameConstraintMapping(() =>
+      prisma.$transaction(async (transaction) => {
+        for (const item of folders) {
+          await transaction.folder.update({
+            where: { id: item.id },
+            data: {
+              deletedAt: null,
+              originalParentId: null,
+              parentId: item.id === folder.id ? parent.parentId : item.parentId,
+              logicalPath: item.logicalPath.replace(oldPath, newPath),
+            },
+          });
+        }
 
-      for (const file of files) {
-        await transaction.fileEntry.update({
-          where: { id: file.id },
-          data: {
-            deletedAt: null,
-            originalParentId: null,
-            logicalPath: file.logicalPath.replace(oldPath, newPath),
-          },
-        });
-      }
+        for (const file of files) {
+          await transaction.fileEntry.update({
+            where: { id: file.id },
+            data: {
+              deletedAt: null,
+              originalParentId: null,
+              logicalPath: file.logicalPath.replace(oldPath, newPath),
+            },
+          });
+        }
 
-      return transaction.folder.findUniqueOrThrow({ where: { id: folder.id } });
-    });
+        return transaction.folder.findUniqueOrThrow({
+          where: { id: folder.id },
+        });
+      }),
+    );
   } catch (error) {
     await Promise.all(
       movedFiles

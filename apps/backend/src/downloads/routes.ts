@@ -1,6 +1,8 @@
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import archiver from "archiver";
+import sharp from "sharp";
 import type { FileEntry, PrismaClient } from "@prisma/client";
 import { Router } from "express";
 import { z } from "zod";
@@ -12,32 +14,28 @@ import { asyncHandler } from "../http/asyncHandler.js";
 import { resolveExistingOriginalPath } from "../storage/fileStore.js";
 import { getFileOrThrow } from "../files/fileService.js";
 import { resolveThumbnailPath } from "../media/thumbnailPaths.js";
+import {
+  TEXT_PREVIEW_LIMIT_BYTES,
+  isHeicFile,
+  isPreviewable,
+  isTextFile,
+} from "../files/previewCapabilities.js";
 
 const zipRequestSchema = z.object({
   fileIds: z.array(z.string()).default([]),
   folderIds: z.array(z.string()).default([]),
 });
 
-const TEXT_PREVIEW_LIMIT_BYTES = 512 * 1024;
-const TEXT_PREVIEW_EXTENSIONS = new Set([
-  ".css",
-  ".csv",
-  ".env",
-  ".html",
-  ".ini",
-  ".js",
-  ".json",
-  ".jsx",
-  ".log",
-  ".md",
-  ".sql",
-  ".ts",
-  ".tsx",
-  ".txt",
-  ".xml",
-  ".yaml",
-  ".yml",
-]);
+const MAX_ZIP_ENTRY_COUNT = 1000;
+
+type HeicConvert = (options: {
+  buffer: Buffer;
+  format: "JPEG";
+  quality: number;
+}) => Promise<Buffer | Uint8Array | ArrayBuffer>;
+
+const nodeRequire = createRequire(import.meta.url);
+const convertHeic = nodeRequire("heic-convert") as HeicConvert;
 
 export function downloadRoutes(
   prisma: PrismaClient,
@@ -102,6 +100,20 @@ export function downloadRoutes(
         config,
         file.physicalRelativePath,
       );
+
+      if (isHeicFile(file)) {
+        // HEIC/HEIF: browsers cannot render these natively. Convert to JPEG.
+        const previewBuffer = await createHeicPreviewBuffer(verifiedPath);
+        response.setHeader("Content-Type", "image/jpeg");
+        response.setHeader("Content-Length", previewBuffer.length.toString());
+        response.setHeader(
+          "Content-Disposition",
+          `inline; filename="${sanitizeDownloadFilename(file.originalName)}.jpg"`,
+        );
+        response.send(previewBuffer);
+        return;
+      }
+
       response.setHeader("Content-Type", previewContentType(file));
       response.setHeader("Content-Length", file.size.toString());
       response.setHeader(
@@ -163,12 +175,14 @@ export function downloadRoutes(
         );
       }
 
+      assertZipWithinLimits(files, config.maxUploadSizeBytes);
+
       response.setHeader("Content-Type", "application/zip");
       response.setHeader(
         "Content-Disposition",
         'attachment; filename="homevault-download.zip"',
       );
-      const archive = archiver("zip", { zlib: { level: 9 } });
+      const archive = archiver("zip", { zlib: { level: 1 } });
       archive.on("error", (error) => {
         response.destroy(error);
       });
@@ -239,32 +253,60 @@ async function collectZipFiles(
   return [...unique.values()];
 }
 
-function isPreviewable(file: FileEntry): boolean {
-  return (
-    file.mimeType.startsWith("image/") ||
-    file.mimeType.startsWith("video/") ||
-    file.mimeType.startsWith("audio/") ||
-    file.mimeType === "application/pdf" ||
-    isTextFile(file)
-  );
-}
+function assertZipWithinLimits(files: FileEntry[], maxBytes: number): void {
+  if (files.length > MAX_ZIP_ENTRY_COUNT) {
+    throw new AppError(
+      413,
+      "ZIP_TOO_MANY_FILES",
+      `ZIP downloads are limited to ${MAX_ZIP_ENTRY_COUNT} files.`,
+    );
+  }
 
-function isTextFile(file: FileEntry): boolean {
-  return (
-    file.mimeType.startsWith("text/") ||
-    file.mimeType === "application/json" ||
-    (file.extension !== null && TEXT_PREVIEW_EXTENSIONS.has(file.extension))
-  );
+  const totalBytes = files.reduce((sum, file) => sum + file.size, 0n);
+  if (totalBytes > BigInt(maxBytes)) {
+    throw new AppError(
+      413,
+      "ZIP_TOO_LARGE",
+      "Selected files exceed the configured ZIP download size limit.",
+      {
+        maxBytes: maxBytes.toString(),
+        selectedBytes: totalBytes.toString(),
+      },
+    );
+  }
 }
 
 function previewContentType(file: FileEntry): string {
-  if (isTextFile(file) && !file.mimeType.startsWith("text/")) {
+  if (isTextFile(file)) {
     return file.extension === ".json"
       ? "application/json; charset=utf-8"
       : "text/plain; charset=utf-8";
   }
 
   return file.mimeType;
+}
+
+async function createHeicPreviewBuffer(filePath: string): Promise<Buffer> {
+  try {
+    return await sharp(filePath).rotate().jpeg({ quality: 90 }).toBuffer();
+  } catch {
+    try {
+      const converted = await convertHeic({
+        buffer: await fs.promises.readFile(filePath),
+        format: "JPEG",
+        quality: 0.9,
+      });
+      return converted instanceof ArrayBuffer
+        ? Buffer.from(new Uint8Array(converted))
+        : Buffer.from(converted);
+    } catch {
+      throw new AppError(
+        422,
+        "PREVIEW_CONVERSION_FAILED",
+        "This HEIC or HEIF file could not be converted for preview.",
+      );
+    }
+  }
 }
 
 function sanitizeDownloadFilename(filename: string): string {
