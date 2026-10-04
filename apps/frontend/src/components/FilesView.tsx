@@ -35,6 +35,7 @@ import {
 import { FilesToolbar } from "./FilesToolbar";
 import { PreviewDialog } from "./PreviewDialog";
 import { UploadTray } from "./UploadTray";
+import { FileSkeletonRows, GallerySkeletonGrid } from "./ui/Skeleton";
 
 export function FilesView({
   galleryOnly,
@@ -66,6 +67,7 @@ export function FilesView({
     null,
   );
   const [uploads, setUploads] = useState<UploadProgress[]>([]);
+  const [loading, setLoading] = useState(true);
   const [dragActive, setDragActive] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -130,14 +132,39 @@ export function FilesView({
       });
 
       if (!response.ok) {
-        throw new Error("Failed to create ZIP download.");
+        // Try to extract the structured error message from the response body.
+        let errorMessage = "Failed to create ZIP download.";
+        try {
+          const errorJson = await response.json() as { error?: { message?: string } };
+          if (errorJson?.error?.message) {
+            errorMessage = errorJson.error.message;
+          }
+        } catch {
+          // ignore parse failure, keep generic message
+        }
+        throw new Error(errorMessage);
       }
 
       const blob = await response.blob();
+
+      // Use the filename from the server's Content-Disposition header so the
+      // downloaded ZIP keeps the meaningful name the server assigned, not a
+      // generic generated one.
+      let filename = `homevault-download.zip`;
+      const disposition = response.headers.get("Content-Disposition");
+      if (disposition) {
+        const match = disposition.match(
+          /filename[^;=\n]*=((['"]).*?\2|[^;\n]*)/,
+        );
+        if (match?.[1]) {
+          filename = match[1].replace(/['"]/g, "");
+        }
+      }
+
       const downloadUrl = window.URL.createObjectURL(blob);
       const anchor = document.createElement("a");
       anchor.href = downloadUrl;
-      anchor.download = `HomeVault-Selection-${Date.now()}.zip`;
+      anchor.download = filename;
       document.body.appendChild(anchor);
       anchor.click();
       anchor.remove();
@@ -177,25 +204,30 @@ export function FilesView({
   };
 
   const refresh = useCallback(async () => {
-    if (searchScope === "all" && trimmedQuery.length > 0) {
-      const params = new URLSearchParams({ q: trimmedQuery });
+    setLoading(true);
+    try {
+      if (searchScope === "all" && trimmedQuery.length > 0) {
+        const params = new URLSearchParams({ q: trimmedQuery });
+        params.set("collection", galleryOnly ? "gallery" : "files");
+        const data = await api.get<DirectoryContents>(
+          `/api/v1/search?${params.toString()}`,
+        );
+        setContents(data);
+        return;
+      }
+
+      const params = new URLSearchParams({ sortBy, direction: "asc" });
       params.set("collection", galleryOnly ? "gallery" : "files");
+      if (currentParentId) params.set("parentId", currentParentId);
+      if (trimmedQuery) params.set("search", trimmedQuery);
       const data = await api.get<DirectoryContents>(
-        `/api/v1/search?${params.toString()}`,
+        `/api/v1/files?${params.toString()}`,
       );
       setContents(data);
-      return;
+      if (data.breadcrumbs) setBreadcrumbs(data.breadcrumbs);
+    } finally {
+      setLoading(false);
     }
-
-    const params = new URLSearchParams({ sortBy, direction: "asc" });
-    params.set("collection", galleryOnly ? "gallery" : "files");
-    if (currentParentId) params.set("parentId", currentParentId);
-    if (trimmedQuery) params.set("search", trimmedQuery);
-    const data = await api.get<DirectoryContents>(
-      `/api/v1/files?${params.toString()}`,
-    );
-    setContents(data);
-    if (data.breadcrumbs) setBreadcrumbs(data.breadcrumbs);
   }, [currentParentId, galleryOnly, searchScope, sortBy, trimmedQuery]);
 
   useEffect(() => {
@@ -642,24 +674,40 @@ export function FilesView({
 
       {error ? <p className="form-error">{error}</p> : null}
       {message ? <p className="notice success">{message}</p> : null}
-      <FileBrowserItems
-        galleryOnly={galleryOnly}
-        layout={layout}
-        folders={contents.folders}
-        files={contents.files.filter((file) => matchesCategory(file, category))}
-        isGlobalSearch={isGlobalSearch}
-        selectedFileIds={selectedFileIds}
-        selectedFolderIds={selectedFolderIds}
-        onOpenFolder={openFolder}
-        onPreviewFile={setPreview}
-        onDeleteFile={removeFile}
-        onRenameFile={(file) => void renameFile(file)}
-        onToggleSelectFile={toggleSelectFile}
-        onToggleSelectFolder={toggleSelectFolder}
-      />
+      {loading && contents.folders.length === 0 && files.length === 0 ? (
+        galleryOnly || layout === "grid" ? (
+          <GallerySkeletonGrid count={8} />
+        ) : (
+          <FileSkeletonRows count={6} />
+        )
+      ) : (
+        <FileBrowserItems
+          galleryOnly={galleryOnly}
+          layout={layout}
+          folders={contents.folders}
+          files={files.filter((file) => matchesCategory(file, category))}
+          isGlobalSearch={isGlobalSearch}
+          selectedFileIds={selectedFileIds}
+          selectedFolderIds={selectedFolderIds}
+          onOpenFolder={openFolder}
+          onPreviewFile={setPreview}
+          onDeleteFile={removeFile}
+          onRenameFile={(file) => void renameFile(file)}
+          onToggleSelectFile={toggleSelectFile}
+          onToggleSelectFolder={toggleSelectFolder}
+          onUploadFiles={() => fileInput.current?.click()}
+          onCreateFolder={() => void createFolder()}
+        />
+      )}
 
       {preview ? (
-        <PreviewDialog file={preview} onClose={() => setPreview(null)} />
+        <PreviewDialog
+          file={preview}
+          files={files.filter((file) => matchesCategory(file, category))}
+          onNavigate={setPreview}
+          onDelete={removeFile}
+          onClose={() => setPreview(null)}
+        />
       ) : null}
       {confirmAction ? (
         <ConfirmDialog

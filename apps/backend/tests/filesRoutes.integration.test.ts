@@ -462,6 +462,291 @@ describe("file and folder routes", () => {
       }),
     ]);
   });
+
+  it("downloads ZIP with folder name and valid zip entries for folder and file selections", async () => {
+    // Create parent folder 'Projects'
+    const parentFolder = await server.prisma.folder.create({
+      data: {
+        name: "Projects",
+        nameKey: "projects",
+        logicalPath: "/Projects",
+        ownerId: userId,
+      },
+    });
+
+    // Create subfolder 'Docs' inside 'Projects'
+    const subFolder = await server.prisma.folder.create({
+      data: {
+        name: "Docs",
+        nameKey: "docs",
+        logicalPath: "/Projects/Docs",
+        parentId: parentFolder.id,
+        ownerId: userId,
+      },
+    });
+
+    // Create physical file for test
+    const storageDir = server.config.originalsDir;
+    await fs.mkdir(storageDir, { recursive: true });
+    const physFile = path.join(storageDir, "test-doc.txt");
+    await fs.writeFile(physFile, "Hello World");
+
+    const file1 = await server.prisma.fileEntry.create({
+      data: {
+        internalName: "test-doc.txt",
+        originalName: "readme.txt",
+        nameKey: "readme.txt",
+        logicalPath: "/Projects/Docs/readme.txt",
+        physicalRelativePath: "test-doc.txt",
+        mimeType: "text/plain",
+        extension: ".txt",
+        size: 11n,
+        sha256: "3".repeat(64),
+        ownerId: userId,
+        parentId: subFolder.id,
+      },
+    });
+
+    // Create a file with double dots in originalName
+    const fileWithDots = await server.prisma.fileEntry.create({
+      data: {
+        internalName: "test-doc-2.txt",
+        originalName: "track..01.txt",
+        nameKey: "track..01.txt",
+        logicalPath: "/Projects/Docs/track..01.txt",
+        physicalRelativePath: "test-doc.txt",
+        mimeType: "text/plain",
+        extension: ".txt",
+        size: 11n,
+        sha256: "4".repeat(64),
+        ownerId: userId,
+        parentId: subFolder.id,
+      },
+    });
+
+    // 1. Download single folder 'Projects'
+    const resFolder = await agent
+      .post("/api/v1/downloads/zip")
+      .set("x-csrf-token", csrfToken)
+      .send({ folderIds: [parentFolder.id] })
+      .expect(200);
+
+    expect(resFolder.headers["content-disposition"]).toContain(
+      'filename="Projects.zip"',
+    );
+
+    // 2. Download files inside 'Docs' (same parent)
+    const resFiles = await agent
+      .post("/api/v1/downloads/zip")
+      .set("x-csrf-token", csrfToken)
+      .send({ fileIds: [file1.id, fileWithDots.id] })
+      .expect(200);
+
+    expect(resFiles.headers["content-disposition"]).toContain(
+      'filename="Docs.zip"',
+    );
+  });
+
+  it("computes storage insights, detects duplicates, and cleans extra copies", async () => {
+    const parentFolder = await server.prisma.folder.create({
+      data: {
+        name: "Media",
+        nameKey: "media",
+        logicalPath: "/Media",
+        ownerId: userId,
+      },
+    });
+
+    const fileOriginal = await server.prisma.fileEntry.create({
+      data: {
+        internalName: "photo-original.jpg",
+        originalName: "vacation.jpg",
+        nameKey: "vacation.jpg",
+        logicalPath: "/Media/vacation.jpg",
+        physicalRelativePath: "seed/photo-original.jpg",
+        mimeType: "image/jpeg",
+        extension: ".jpg",
+        size: 1024n,
+        sha256: "9".repeat(64),
+        ownerId: userId,
+        parentId: parentFolder.id,
+      },
+    });
+
+    const fileDuplicate = await server.prisma.fileEntry.create({
+      data: {
+        internalName: "photo-copy.jpg",
+        originalName: "vacation (copy).jpg",
+        nameKey: "vacation (copy).jpg",
+        logicalPath: "/Media/vacation (copy).jpg",
+        physicalRelativePath: "seed/photo-copy.jpg",
+        mimeType: "image/jpeg",
+        extension: ".jpg",
+        size: 1024n,
+        sha256: "9".repeat(64),
+        ownerId: userId,
+        parentId: parentFolder.id,
+      },
+    });
+    const originalPath = path.join(server.config.originalsDir, "seed", "photo-original.jpg");
+    const duplicatePath = path.join(server.config.originalsDir, "seed", "photo-copy.jpg");
+    await fs.mkdir(path.dirname(originalPath), { recursive: true });
+    await fs.writeFile(originalPath, "fake photo original", "utf8");
+    await fs.writeFile(duplicatePath, "fake photo copy", "utf8");
+
+    expect(fileOriginal.id).toBeDefined();
+
+    // 1. Storage Insights
+    const insightsSchema = z.object({
+      data: z.object({
+        totalFiles: z.number(),
+        categories: z.object({
+          photos: z.object({
+            count: z.number(),
+          }),
+        }),
+        duplicates: z.object({
+          duplicateGroupsCount: z.number(),
+        }),
+      }),
+    });
+
+    const insightsRes = await agent
+      .get("/api/v1/files/insights")
+      .expect(200);
+    const insights = insightsSchema.parse(insightsRes.body).data;
+    expect(insights.totalFiles).toBeGreaterThanOrEqual(2);
+    expect(insights.categories.photos.count).toBeGreaterThanOrEqual(2);
+    expect(insights.duplicates.duplicateGroupsCount).toBeGreaterThanOrEqual(1);
+
+    // 2. Duplicates list
+    const duplicatesResponseSchema = z.object({
+      data: z.object({
+        totalDuplicateFiles: z.number(),
+        groups: z.array(
+          z.object({
+            sha256: z.string(),
+            count: z.number(),
+          }),
+        ),
+      }),
+    });
+
+    const dupsRes = await agent
+      .get("/api/v1/files/duplicates")
+      .expect(200);
+    const dups = duplicatesResponseSchema.parse(dupsRes.body).data;
+    expect(dups.totalDuplicateFiles).toBeGreaterThanOrEqual(1);
+    const group = dups.groups.find((g) => g.sha256 === "9".repeat(64));
+    expect(group).toBeDefined();
+    expect(group?.count).toBe(2);
+
+    // 3. Clean duplicates
+    const cleanResponseSchema = z.object({
+      data: z.object({
+        cleanedCount: z.number(),
+        bytesReclaimed: z.string(),
+      }),
+    });
+
+    const cleanRes = await agent
+      .post("/api/v1/files/duplicates/clean")
+      .set("x-csrf-token", csrfToken)
+      .send({ keep: "oldest" })
+      .expect(200);
+    const cleanData = cleanResponseSchema.parse(cleanRes.body).data;
+    expect(cleanData.cleanedCount).toBeGreaterThanOrEqual(1);
+
+    // Check duplicate was moved to recycle bin
+    const checkDup = await server.prisma.fileEntry.findUnique({
+      where: { id: fileDuplicate.id },
+    });
+    expect(checkDup?.deletedAt).not.toBeNull();
+  });
+
+  it("lists only iPhone backed up media including photos and 4K videos", async () => {
+    // 1. Create an iPhone HEIC photo
+    await server.prisma.fileEntry.create({
+      data: {
+        internalName: "iphone-photo-1.heic",
+        originalName: "IMG_1001.HEIC",
+        nameKey: "img_1001.heic",
+        logicalPath: "/iPhone/Photos/2026-10/IMG_1001.HEIC",
+        physicalRelativePath: "seed/iphone-photo-1.heic",
+        mimeType: "image/heic",
+        extension: ".heic",
+        size: 3_200_000n,
+        sha256: "a".repeat(64),
+        ownerId: userId,
+      },
+    });
+
+    // 2. Create an iPhone 4K ProRes/HEVC video
+    await server.prisma.fileEntry.create({
+      data: {
+        internalName: "iphone-video-1.mov",
+        originalName: "RPReplay_Final.mov",
+        nameKey: "rpreplay_final.mov",
+        logicalPath: "/iPhone/Videos/2026-10/RPReplay_Final.mov",
+        physicalRelativePath: "seed/iphone-video-1.mov",
+        mimeType: "video/quicktime",
+        extension: ".mov",
+        size: 55_000_000n,
+        sha256: "b".repeat(64),
+        ownerId: userId,
+      },
+    });
+
+    // 3. Create a non-iPhone regular document
+    await server.prisma.fileEntry.create({
+      data: {
+        internalName: "regular-doc-1.pdf",
+        originalName: "taxes.pdf",
+        nameKey: "taxes.pdf",
+        logicalPath: "/Documents/taxes.pdf",
+        physicalRelativePath: "seed/regular-doc-1.pdf",
+        mimeType: "application/pdf",
+        extension: ".pdf",
+        size: 1_200_000n,
+        sha256: "c".repeat(64),
+        ownerId: userId,
+      },
+    });
+
+    const iphoneResponseSchema = z.object({
+      data: z.object({
+        totalFiles: z.number(),
+        totalBytes: z.string(),
+        photoCount: z.number(),
+        totalPhotoBytes: z.string(),
+        videoCount: z.number(),
+        totalVideoBytes: z.string(),
+        files: z.array(
+          z.object({
+            id: z.string(),
+            originalName: z.string(),
+            logicalPath: z.string(),
+            mimeType: z.string(),
+            size: z.string(),
+          }),
+        ),
+      }),
+    });
+
+    const res = await agent
+      .get("/api/v1/files/iphone-backups")
+      .expect(200);
+
+    const data = iphoneResponseSchema.parse(res.body).data;
+    expect(data.totalFiles).toBe(2);
+    expect(data.photoCount).toBe(1);
+    expect(data.videoCount).toBe(1);
+    expect(data.totalBytes).toBe((3_200_000n + 55_000_000n).toString());
+    const names = data.files.map((f) => f.originalName);
+    expect(names).toContain("IMG_1001.HEIC");
+    expect(names).toContain("RPReplay_Final.mov");
+    expect(names).not.toContain("taxes.pdf");
+  });
 });
 
 async function getCsrfToken(

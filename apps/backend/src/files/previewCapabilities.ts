@@ -48,10 +48,71 @@ type PreviewFile = Pick<
 >;
 
 export function filePreviewKind(file: PreviewFile): PreviewKind {
-  if (file.mimeType.startsWith("image/") || isHeicFile(file)) return "image";
-  if (file.mimeType.startsWith("video/")) return "video";
-  if (file.mimeType.startsWith("audio/")) return "audio";
-  if (file.mimeType === "application/pdf") return "pdf";
+  const ext = (file.extension ?? "").toLowerCase();
+  const mime = (file.mimeType ?? "").toLowerCase();
+
+  const isImg =
+    mime.startsWith("image/") ||
+    isHeicFile(file) ||
+    [
+      ".jpg",
+      ".jpeg",
+      ".png",
+      ".gif",
+      ".webp",
+      ".bmp",
+      ".svg",
+      ".tiff",
+      ".tif",
+      ".ico",
+      ".heic",
+      ".heif",
+      ".avif",
+      ".raw",
+      ".dng",
+      ".cr2",
+      ".nef",
+    ].includes(ext);
+  if (isImg) return "image";
+
+  const isVid =
+    mime.startsWith("video/") ||
+    [
+      ".mov",
+      ".mp4",
+      ".m4v",
+      ".webm",
+      ".mkv",
+      ".avi",
+      ".hevc",
+      ".flv",
+      ".wmv",
+      ".3gp",
+      ".ts",
+      ".mts",
+      ".m2ts",
+      ".vob",
+      ".ogv",
+    ].includes(ext);
+  if (isVid) return "video";
+
+  const isAud =
+    mime.startsWith("audio/") ||
+    [
+      ".mp3",
+      ".wav",
+      ".m4a",
+      ".aac",
+      ".flac",
+      ".ogg",
+      ".wma",
+      ".aiff",
+      ".alac",
+      ".opus",
+    ].includes(ext);
+  if (isAud) return "audio";
+
+  if (mime === "application/pdf" || ext === ".pdf") return "pdf";
 
   if (isTextFile(file)) {
     return file.size > BigInt(TEXT_PREVIEW_LIMIT_BYTES) ? "none" : "text";

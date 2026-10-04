@@ -35,7 +35,7 @@ export function FilesFilterBar({
     { id: "all", label: "All" },
     { id: "images", label: "Images" },
     { id: "videos", label: "Videos" },
-    { id: "documents", label: "Docs" },
+    { id: "documents", label: "Documents" },
     { id: "audio", label: "Audio" },
     { id: "archives", label: "Archives" },
   ];

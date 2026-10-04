@@ -18,7 +18,7 @@ import {
   createPowerShellBackupJobRunner,
   type BackupJobRunner,
 } from "./backups/jobs.js";
-import { contextMiddleware } from "./middleware/context.js";
+import { contextMiddleware } from "./http/context.js";
 import { csrfProtection } from "./security/csrf.js";
 import { securityMiddleware } from "./security/http.js";
 import { requestIdMiddleware } from "./http/requestId.js";

@@ -1,6 +1,6 @@
 import type { Favorite } from "@prisma/client";
 import { AppError } from "../http/errors.js";
-import type { DbClient } from "./db.js";
+import type { DbClient } from "../database/client.js";
 
 export async function listFavorites(
   db: DbClient,

@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="vaultGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#10b981" />
+      <stop offset="100%" stop-color="#059669" />
+    </linearGradient>
+    <filter id="shadow" x="-10%" y="-10%" width="120%" height="120%">
+      <feDropShadow dx="0" dy="8" stdDeviation="12" flood-color="#059669" flood-opacity="0.3" />
+    </filter>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="#0d1117" />
+  <rect x="76" y="76" width="360" height="360" rx="44" fill="#161b22" stroke="#30363d" stroke-width="6" />
+  <circle cx="256" cy="256" r="110" fill="none" stroke="url(#vaultGrad)" stroke-width="24" stroke-dasharray="8 6" filter="url(#shadow)" />
+  <circle cx="256" cy="256" r="48" fill="#10b981" />
+  <circle cx="256" cy="256" r="20" fill="#0d1117" />
+  <rect x="246" y="116" width="20" height="40" rx="10" fill="#10b981" />
+  <rect x="246" y="356" width="20" height="40" rx="10" fill="#10b981" />
+  <rect x="116" y="246" width="40" height="20" rx="10" fill="#10b981" />
+  <rect x="356" y="246" width="40" height="20" rx="10" fill="#10b981" />
+</svg>

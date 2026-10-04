@@ -64,12 +64,81 @@ export async function createSession(
   return { token, session };
 }
 
+export function computeMobileSyncToken(userId: string, secret: string): string {
+  const hash = sha256Hex(`homevault:mobile_sync:${userId}:${secret}`);
+  return `hvsync_${hash.slice(0, 32)}`;
+}
+
+export async function getOrCreateMobileSyncToken(
+  prisma: PrismaClient,
+  config: AppConfig,
+  userId: string,
+): Promise<string> {
+  const token = computeMobileSyncToken(userId, config.sessionSecret);
+  const sessionHash = hashSecret(token, config.sessionSecret);
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + 10 * 365 * 24 * 60 * 60 * 1000); // 10 years
+
+  const existing = await prisma.session.findUnique({
+    where: { sessionHash },
+  });
+
+  if (!existing) {
+    await prisma.session.create({
+      data: {
+        userId,
+        sessionHash,
+        deviceName: "Apple Shortcuts (iPhone Sync)",
+        networkKind: "private",
+        approvalStatus: "approved",
+        approvedAt: now,
+        expiresAt,
+      },
+    });
+  } else if (existing.revokedAt !== null || existing.expiresAt <= now) {
+    await prisma.session.update({
+      where: { id: existing.id },
+      data: {
+        revokedAt: null,
+        expiresAt,
+        approvalStatus: "approved",
+        approvedAt: now,
+      },
+    });
+  }
+
+  return token;
+}
+
+export function extractTokenFromRequest(request: Request): string | null {
+  const syncHeader = request.header("x-sync-token") || request.header("x-api-key");
+  if (syncHeader && syncHeader.trim().length > 0) {
+    return syncHeader.trim();
+  }
+
+  const authHeader = request.header("authorization");
+  if (authHeader && authHeader.toLowerCase().startsWith("bearer ")) {
+    const bearer = authHeader.slice(7).trim();
+    if (bearer.length > 0) return bearer;
+  }
+
+  if (typeof request.query.token === "string" && request.query.token.trim().length > 0) {
+    return request.query.token.trim();
+  }
+
+  if (typeof request.query.apiKey === "string" && request.query.apiKey.trim().length > 0) {
+    return request.query.apiKey.trim();
+  }
+
+  return readCookie(request, SESSION_COOKIE_NAME) ?? null;
+}
+
 export async function findSessionFromRequest(
   prisma: PrismaClient,
   config: AppConfig,
   request: Request,
 ): Promise<{ user: User; session: Session } | null> {
-  const token = readCookie(request, SESSION_COOKIE_NAME);
+  const token = extractTokenFromRequest(request);
 
   if (!token) {
     return null;
@@ -77,7 +146,7 @@ export async function findSessionFromRequest(
 
   const sessionHash = hashSecret(token, config.sessionSecret);
   const now = new Date();
-  const session = await prisma.session.findFirst({
+  let session = await prisma.session.findFirst({
     where: {
       sessionHash,
       revokedAt: null,
@@ -87,6 +156,28 @@ export async function findSessionFromRequest(
       user: true,
     },
   });
+
+  // If token is a valid deterministic mobile sync token, auto-provision session if missing
+  if (!session && token.startsWith("hvsync_")) {
+    const users = await prisma.user.findMany();
+    const matchedUser = users.find(
+      (u) => computeMobileSyncToken(u.id, config.sessionSecret) === token,
+    );
+    if (matchedUser) {
+      session = await prisma.session.create({
+        data: {
+          userId: matchedUser.id,
+          sessionHash,
+          deviceName: "Apple Shortcuts (iPhone Sync)",
+          networkKind: "private",
+          approvalStatus: "approved",
+          approvedAt: now,
+          expiresAt: new Date(now.getTime() + 10 * 365 * 24 * 60 * 60 * 1000),
+        },
+        include: { user: true },
+      });
+    }
+  }
 
   if (!session) {
     return null;

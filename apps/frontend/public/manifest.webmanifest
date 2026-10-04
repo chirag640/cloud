@@ -1,0 +1,17 @@
+{
+  "name": "HomeVault - Personal Storage",
+  "short_name": "HomeVault",
+  "description": "Self-hosted, private personal file storage and photo backup for your iPhone and devices.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0d1117",
+  "theme_color": "#10b981",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "192x192 512x512",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

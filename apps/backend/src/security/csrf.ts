@@ -18,9 +18,40 @@ export function issueCsrfToken(
   sendSuccess(response, request, { csrfToken: token });
 }
 
+export function extractExplicitAuthToken(request: Request): string | null {
+  const syncHeader = request.header("x-sync-token") || request.header("x-api-key");
+  if (syncHeader && syncHeader.trim().length > 0) {
+    return syncHeader.trim();
+  }
+
+  const authHeader = request.header("authorization");
+  if (authHeader && authHeader.toLowerCase().startsWith("bearer ")) {
+    const bearer = authHeader.slice(7).trim();
+    if (bearer.length > 0) return bearer;
+  }
+
+  if (typeof request.query.token === "string" && request.query.token.trim().length > 0) {
+    return request.query.token.trim();
+  }
+
+  if (typeof request.query.apiKey === "string" && request.query.apiKey.trim().length > 0) {
+    return request.query.apiKey.trim();
+  }
+
+  return null;
+}
+
 export function csrfProtection(): RequestHandler {
   return (request: Request, _response: Response, next: NextFunction) => {
     if (SAFE_METHODS.has(request.method)) {
+      next();
+      return;
+    }
+
+    // Exemption: Non-cookie explicit bearer credentials (x-sync-token, x-api-key, Authorization: Bearer, or query token/apiKey)
+    // are immune to CSRF attacks by RFC/OWASP specification because browsers cannot ambiently forge them.
+    const explicitToken = extractExplicitAuthToken(request);
+    if (explicitToken) {
       next();
       return;
     }

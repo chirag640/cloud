@@ -74,6 +74,19 @@ const searchSchema = z.object({
   collection: z.enum(["files", "gallery"]).optional(),
 });
 
+const checkUnuploadedSchema = z.object({
+  filenames: z.array(z.string().min(1).max(500)).max(5000).optional(),
+  files: z
+    .array(
+      z.object({
+        name: z.string().min(1).max(500),
+        size: z.number().int().nonnegative().optional(),
+      }),
+    )
+    .max(5000)
+    .optional(),
+});
+
 export function fileAndFolderRoutes(
   prisma: PrismaClient,
   config: AppConfig,
@@ -114,6 +127,412 @@ export function fileAndFolderRoutes(
           serializeFolder(folder, folderStats.get(folder.id)),
         ),
         files: contents.files.map(serializeFile),
+      });
+    }),
+  );
+
+  router.get(
+    "/files/insights",
+    ...approved,
+    asyncHandler(async (request, response) => {
+      const user = requireUserId(request);
+      const files = await prisma.fileEntry.findMany({
+        where: { ownerId: user.id, deletedAt: null },
+        orderBy: { size: "desc" },
+      });
+      const folderCount = await prisma.folder.count({
+        where: { ownerId: user.id, deletedAt: null },
+      });
+
+      let totalBytes = 0n;
+      const categories = {
+        photos: { count: 0, bytes: 0n },
+        videos: { count: 0, bytes: 0n },
+        audio: { count: 0, bytes: 0n },
+        documents: { count: 0, bytes: 0n },
+        archives: { count: 0, bytes: 0n },
+        other: { count: 0, bytes: 0n },
+      };
+
+      const shaMap = new Map<string, typeof files>();
+
+      for (const f of files) {
+        totalBytes += f.size;
+        const ext = (f.extension ?? "").toLowerCase();
+        const mime = f.mimeType.toLowerCase();
+
+        if (
+          mime.startsWith("image/") ||
+          [".heic", ".heif", ".raw", ".dng"].includes(ext)
+        ) {
+          categories.photos.count += 1;
+          categories.photos.bytes += f.size;
+        } else if (
+          mime.startsWith("video/") ||
+          [".mov", ".mp4", ".mkv", ".avi", ".webm"].includes(ext)
+        ) {
+          categories.videos.count += 1;
+          categories.videos.bytes += f.size;
+        } else if (
+          mime.startsWith("audio/") ||
+          [".mp3", ".m4a", ".wav", ".flac", ".aac", ".ogg"].includes(ext)
+        ) {
+          categories.audio.count += 1;
+          categories.audio.bytes += f.size;
+        } else if (
+          mime.includes("pdf") ||
+          mime.startsWith("text/") ||
+          [
+            ".pdf",
+            ".doc",
+            ".docx",
+            ".xls",
+            ".xlsx",
+            ".ppt",
+            ".pptx",
+            ".txt",
+            ".md",
+            ".json",
+            ".csv",
+          ].includes(ext)
+        ) {
+          categories.documents.count += 1;
+          categories.documents.bytes += f.size;
+        } else if (
+          [".zip", ".tar", ".gz", ".7z", ".rar", ".bz2"].includes(ext)
+        ) {
+          categories.archives.count += 1;
+          categories.archives.bytes += f.size;
+        } else {
+          categories.other.count += 1;
+          categories.other.bytes += f.size;
+        }
+
+        if (!shaMap.has(f.sha256)) {
+          shaMap.set(f.sha256, []);
+        }
+        shaMap.get(f.sha256)!.push(f);
+      }
+
+      let duplicateGroupsCount = 0;
+      let duplicateFilesCount = 0;
+      let reclaimableBytes = 0n;
+
+      for (const list of shaMap.values()) {
+        if (list.length > 1 && list[0]) {
+          duplicateGroupsCount += 1;
+          duplicateFilesCount += list.length - 1;
+          reclaimableBytes += BigInt(list.length - 1) * list[0].size;
+        }
+      }
+
+      sendSuccess(response, request, {
+        totalFiles: files.length,
+        totalFolders: folderCount,
+        totalBytes: totalBytes.toString(),
+        categories: {
+          photos: {
+            count: categories.photos.count,
+            bytes: categories.photos.bytes.toString(),
+          },
+          videos: {
+            count: categories.videos.count,
+            bytes: categories.videos.bytes.toString(),
+          },
+          audio: {
+            count: categories.audio.count,
+            bytes: categories.audio.bytes.toString(),
+          },
+          documents: {
+            count: categories.documents.count,
+            bytes: categories.documents.bytes.toString(),
+          },
+          archives: {
+            count: categories.archives.count,
+            bytes: categories.archives.bytes.toString(),
+          },
+          other: {
+            count: categories.other.count,
+            bytes: categories.other.bytes.toString(),
+          },
+        },
+        duplicates: {
+          duplicateGroupsCount,
+          duplicateFilesCount,
+          reclaimableBytes: reclaimableBytes.toString(),
+        },
+        largestFiles: files.slice(0, 10).map(serializeFile),
+      });
+    }),
+  );
+
+  router.get(
+    "/files/duplicates",
+    ...approved,
+    asyncHandler(async (request, response) => {
+      const user = requireUserId(request);
+      const files = await prisma.fileEntry.findMany({
+        where: { ownerId: user.id, deletedAt: null },
+        orderBy: { createdAt: "asc" },
+      });
+
+      const shaMap = new Map<string, typeof files>();
+      for (const f of files) {
+        if (!shaMap.has(f.sha256)) shaMap.set(f.sha256, []);
+        shaMap.get(f.sha256)!.push(f);
+      }
+
+      const groups: Array<{
+        sha256: string;
+        size: string;
+        count: number;
+        reclaimableBytes: string;
+        files: Array<ReturnType<typeof serializeFile>>;
+      }> = [];
+
+      let totalDuplicateFiles = 0;
+      let totalReclaimableBytes = 0n;
+
+      for (const [sha256, list] of shaMap.entries()) {
+        const first = list[0];
+        if (list.length > 1 && first) {
+          const extraCount = list.length - 1;
+          const groupReclaimable = BigInt(extraCount) * first.size;
+          totalDuplicateFiles += extraCount;
+          totalReclaimableBytes += groupReclaimable;
+
+          groups.push({
+            sha256,
+            size: first.size.toString(),
+            count: list.length,
+            reclaimableBytes: groupReclaimable.toString(),
+            files: list.map(serializeFile),
+          });
+        }
+      }
+
+      sendSuccess(response, request, {
+        groups,
+        totalDuplicateFiles,
+        totalReclaimableBytes: totalReclaimableBytes.toString(),
+      });
+    }),
+  );
+
+  router.post(
+    "/files/duplicates/clean",
+    ...approved,
+    asyncHandler(async (request, response) => {
+      const user = requireUserId(request);
+      const cleanSchema = z.object({
+        keep: z.enum(["oldest", "newest"]).default("oldest"),
+      });
+      const body = cleanSchema.parse(request.body ?? {});
+
+      const files = await prisma.fileEntry.findMany({
+        where: { ownerId: user.id, deletedAt: null },
+        orderBy: { createdAt: body.keep === "oldest" ? "asc" : "desc" },
+      });
+
+      const shaMap = new Map<string, typeof files>();
+      for (const f of files) {
+        if (!shaMap.has(f.sha256)) shaMap.set(f.sha256, []);
+        shaMap.get(f.sha256)!.push(f);
+      }
+
+      let cleanedCount = 0;
+      let bytesReclaimed = 0n;
+
+      for (const list of shaMap.values()) {
+        if (list.length > 1) {
+          const toDelete = list.slice(1);
+          for (const item of toDelete) {
+            await deleteFileToRecycle(prisma, config, user.id, item.id);
+            cleanedCount += 1;
+            bytesReclaimed += item.size;
+          }
+        }
+      }
+
+      sendSuccess(response, request, {
+        cleanedCount,
+        bytesReclaimed: bytesReclaimed.toString(),
+      });
+    }),
+  );
+
+  router.get(
+    "/files/iphone-backups",
+    ...approved,
+    asyncHandler(async (request, response) => {
+      const user = requireUserId(request);
+      const files = await prisma.fileEntry.findMany({
+        where: {
+          ownerId: user.id,
+          deletedAt: null,
+          OR: [
+            { logicalPath: { startsWith: "/iPhone" } },
+            { logicalPath: { startsWith: "iPhone" } },
+            { logicalPath: { contains: "/iPhone/" } },
+          ],
+        },
+        orderBy: { createdAt: "desc" },
+      });
+
+      let totalPhotoBytes = 0n;
+      let totalVideoBytes = 0n;
+      let photoCount = 0;
+      let videoCount = 0;
+
+      for (const f of files) {
+        const mime = f.mimeType.toLowerCase();
+        const ext = (f.extension ?? "").toLowerCase();
+        if (
+          mime.startsWith("video/") ||
+          [
+            ".mov",
+            ".mp4",
+            ".m4v",
+            ".hevc",
+            ".webm",
+            ".mkv",
+            ".avi",
+            ".flv",
+            ".wmv",
+            ".3gp",
+            ".ts",
+            ".mts",
+            ".m2ts",
+          ].includes(ext)
+        ) {
+          videoCount += 1;
+          totalVideoBytes += f.size;
+        } else {
+          photoCount += 1;
+          totalPhotoBytes += f.size;
+        }
+      }
+
+      sendSuccess(response, request, {
+        totalFiles: files.length,
+        totalBytes: (totalPhotoBytes + totalVideoBytes).toString(),
+        photoCount,
+        totalPhotoBytes: totalPhotoBytes.toString(),
+        videoCount,
+        totalVideoBytes: totalVideoBytes.toString(),
+        files: files.map(serializeFile),
+      });
+    }),
+  );
+
+  router.get(
+    "/files/iphone-backups/manifest",
+    ...approved,
+    asyncHandler(async (request, response) => {
+      const user = requireUserId(request);
+      const files = await prisma.fileEntry.findMany({
+        where: {
+          ownerId: user.id,
+          deletedAt: null,
+          OR: [
+            { logicalPath: { startsWith: "/iPhone" } },
+            { logicalPath: { startsWith: "iPhone" } },
+            { logicalPath: { contains: "/iPhone/" } },
+            { collection: "gallery" },
+          ],
+        },
+        select: {
+          id: true,
+          originalName: true,
+          size: true,
+          sha256: true,
+          logicalPath: true,
+          createdAt: true,
+        },
+        orderBy: { createdAt: "desc" },
+      });
+
+      sendSuccess(response, request, {
+        total: files.length,
+        filenames: files.map((f) => f.originalName),
+        files: files.map((f) => ({
+          id: f.id,
+          name: f.originalName,
+          size: f.size.toString(),
+          sha256: f.sha256,
+          logicalPath: f.logicalPath,
+          createdAt: f.createdAt.toISOString(),
+        })),
+      });
+    }),
+  );
+
+  router.post(
+    "/files/iphone-backups/check-unuploaded",
+    ...approved,
+    asyncHandler(async (request, response) => {
+      const user = requireUserId(request);
+      const body = checkUnuploadedSchema.parse(request.body);
+
+      const candidateNames = Array.from(
+        new Set([
+          ...(body.filenames ?? []),
+          ...(body.files?.map((f) => f.name) ?? []),
+        ]),
+      );
+
+      if (candidateNames.length === 0) {
+        sendSuccess(response, request, {
+          backedUpNames: [],
+          unuploadedNames: [],
+          summary: {
+            totalChecked: 0,
+            alreadyBackedUp: 0,
+            pendingUpload: 0,
+          },
+        });
+        return;
+      }
+
+      const existingFiles = await prisma.fileEntry.findMany({
+        where: {
+          ownerId: user.id,
+          deletedAt: null,
+          originalName: { in: candidateNames },
+          OR: [
+            { logicalPath: { startsWith: "/iPhone" } },
+            { logicalPath: { startsWith: "iPhone" } },
+            { logicalPath: { contains: "/iPhone/" } },
+            { collection: "gallery" },
+          ],
+        },
+        select: {
+          originalName: true,
+        },
+      });
+
+      const existingNameSet = new Set(
+        existingFiles.map((f) => f.originalName.toLowerCase()),
+      );
+      const backedUpNames: string[] = [];
+      const unuploadedNames: string[] = [];
+
+      for (const name of candidateNames) {
+        if (existingNameSet.has(name.toLowerCase())) {
+          backedUpNames.push(name);
+        } else {
+          unuploadedNames.push(name);
+        }
+      }
+
+      sendSuccess(response, request, {
+        backedUpNames,
+        unuploadedNames,
+        summary: {
+          totalChecked: candidateNames.length,
+          alreadyBackedUp: backedUpNames.length,
+          pendingUpload: unuploadedNames.length,
+        },
       });
     }),
   );

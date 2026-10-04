@@ -15,6 +15,7 @@ import {
 import { loginRateLimit } from "../security/http.js";
 import {
   createSession,
+  getOrCreateMobileSyncToken,
   requireApprovedSession,
   requireAuth,
   revokeOtherSessions,
@@ -294,6 +295,19 @@ export function authRoutes(prisma: PrismaClient, config: AppConfig): Router {
         { sessionId },
       );
       sendSuccess(response, request, { revoked: true });
+    }),
+  );
+
+  router.get(
+    "/mobile-sync-token",
+    ...requireApprovedSession(prisma, config),
+    asyncHandler(async (request, response) => {
+      const user = requireRequestUser(request);
+      const token = await getOrCreateMobileSyncToken(prisma, config, user.id);
+      sendSuccess(response, request, {
+        token,
+        tokenParam: `token=${token}`,
+      });
     }),
   );
 

@@ -1,10 +1,11 @@
 import type { ReactElement } from "react";
-import { Download, Folder, MoreVertical, Trash2 } from "lucide-react";
+import { Download, Folder, Image as ImageIcon, Pencil, Trash2, Upload } from "lucide-react";
 import type { FileItem, FolderItem } from "../api";
 import { formatBytes, resultLocation } from "../fileUtils";
 import { FileTypeIcon } from "./FileTypeIcon";
 import { GalleryCard } from "./GalleryCard";
 import type { LayoutMode } from "./FilesFilterBar";
+import { EmptyState } from "./ui/EmptyState";
 
 export function FileBrowserItems({
   galleryOnly,
@@ -20,6 +21,8 @@ export function FileBrowserItems({
   onRenameFile,
   onToggleSelectFile,
   onToggleSelectFolder,
+  onUploadFiles,
+  onCreateFolder,
 }: {
   galleryOnly: boolean;
   layout: LayoutMode;
@@ -34,6 +37,8 @@ export function FileBrowserItems({
   onRenameFile: (file: FileItem) => void;
   onToggleSelectFile?: (id: string) => void;
   onToggleSelectFolder?: (id: string) => void;
+  onUploadFiles?: () => void;
+  onCreateFolder?: () => void;
 }): ReactElement {
   const empty = files.length === 0 && (galleryOnly || folders.length === 0);
 
@@ -143,7 +148,7 @@ export function FileBrowserItems({
                 title="Rename"
                 aria-label={`Rename ${file.originalName}`}
               >
-                <MoreVertical size={18} />
+                <Pencil size={17} />
               </button>
               <button
                 className="icon-button danger"
@@ -158,9 +163,49 @@ export function FileBrowserItems({
         ),
       )}
       {empty ? (
-        <div className="empty-state">
-          {galleryOnly ? "No gallery items here" : "No files here"}
-        </div>
+        galleryOnly ? (
+          <EmptyState
+            icon={<ImageIcon size={32} />}
+            title="Your photo library is empty"
+            description="Upload photos and 4K videos from your device to start building your private, uncompressed media library."
+            action={
+              onUploadFiles
+                ? {
+                    label: "Upload Photos",
+                    onClick: onUploadFiles,
+                    icon: <Upload size={16} />,
+                  }
+                : undefined
+            }
+          />
+        ) : (
+          <EmptyState
+            icon={<Folder size={32} />}
+            title={isGlobalSearch ? "No matching files found" : "This folder is empty"}
+            description={
+              isGlobalSearch
+                ? "Try searching with a different file name, extension, or check spelling."
+                : "Drag and drop files here, or use the buttons below to add files to this vault folder."
+            }
+            action={
+              !isGlobalSearch && onUploadFiles
+                ? {
+                    label: "Upload Files",
+                    onClick: onUploadFiles,
+                    icon: <Upload size={16} />,
+                  }
+                : undefined
+            }
+            secondaryAction={
+              !isGlobalSearch && onCreateFolder
+                ? {
+                    label: "New Folder",
+                    onClick: onCreateFolder,
+                  }
+                : undefined
+            }
+          />
+        )
       ) : null}
     </div>
   );

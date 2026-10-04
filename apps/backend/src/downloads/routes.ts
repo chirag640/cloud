@@ -1,9 +1,11 @@
 import fs from "node:fs";
+import os from "node:os";
 import { createRequire } from "node:module";
 import path from "node:path";
+import { pipeline } from "node:stream/promises";
 import archiver from "archiver";
 import sharp from "sharp";
-import type { FileEntry, PrismaClient } from "@prisma/client";
+import type { FileEntry, Folder, PrismaClient } from "@prisma/client";
 import { Router } from "express";
 import { z } from "zod";
 import type { AppConfig } from "../config/env.js";
@@ -114,13 +116,70 @@ export function downloadRoutes(
         return;
       }
 
-      response.setHeader("Content-Type", previewContentType(file));
-      response.setHeader("Content-Length", file.size.toString());
-      response.setHeader(
-        "Content-Disposition",
-        `inline; filename="${sanitizeDownloadFilename(file.originalName)}"`,
-      );
-      fs.createReadStream(verifiedPath).pipe(response);
+      let contentType = previewContentType(file);
+      const ext = (file.extension ?? "").toLowerCase();
+      const userAgent = (request.headers["user-agent"] || "").toLowerCase();
+
+      if (ext === ".mov") {
+        if (
+          userAgent.includes("safari") &&
+          !userAgent.includes("chrome") &&
+          !userAgent.includes("chromium")
+        ) {
+          contentType = "video/quicktime";
+        } else {
+          contentType = "video/mp4";
+        }
+      } else if (ext === ".mp4" || ext === ".m4v" || ext === ".hevc") {
+        contentType = "video/mp4";
+      } else if (ext === ".webm") {
+        contentType = "video/webm";
+      }
+
+      const totalSize = Number(file.size);
+      const range = request.headers.range;
+
+      response.setHeader("Accept-Ranges", "bytes");
+
+      if (range) {
+        const parts = range.replace(/bytes=/, "").split("-");
+        const rawStart = parts[0] ?? "";
+        const rawEnd = parts[1] ?? "";
+        const start = rawStart ? parseInt(rawStart, 10) : 0;
+        const end = rawEnd ? parseInt(rawEnd, 10) : totalSize - 1;
+
+        if (
+          isNaN(start) ||
+          start >= totalSize ||
+          end >= totalSize ||
+          start > end
+        ) {
+          response.status(416);
+          response.setHeader("Content-Range", `bytes */${totalSize}`);
+          response.end();
+          return;
+        }
+
+        const chunksize = end - start + 1;
+        response.status(206);
+        response.setHeader("Content-Range", `bytes ${start}-${end}/${totalSize}`);
+        response.setHeader("Content-Length", chunksize.toString());
+        response.setHeader("Content-Type", contentType);
+        response.setHeader(
+          "Content-Disposition",
+          `inline; filename="${sanitizeDownloadFilename(file.originalName)}"`,
+        );
+
+        fs.createReadStream(verifiedPath, { start, end }).pipe(response);
+      } else {
+        response.setHeader("Content-Type", contentType);
+        response.setHeader("Content-Length", totalSize.toString());
+        response.setHeader(
+          "Content-Disposition",
+          `inline; filename="${sanitizeDownloadFilename(file.originalName)}"`,
+        );
+        fs.createReadStream(verifiedPath).pipe(response);
+      }
     }),
   );
 
@@ -160,56 +219,184 @@ export function downloadRoutes(
     asyncHandler(async (request, response) => {
       const userId = requireUserId(request);
       const body = zipRequestSchema.parse(request.body);
-      const files = await collectZipFiles(
+      const { files, folders, baseLogicalPath } = await collectZipContent(
         prisma,
         userId,
         body.fileIds,
         body.folderIds,
       );
 
-      if (files.length === 0) {
+      if (files.length === 0 && folders.length === 0) {
         throw new AppError(
           400,
           "ZIP_EMPTY",
-          "No files were selected for ZIP download.",
+          "No files or folders were selected for ZIP download.",
         );
       }
 
       assertZipWithinLimits(files, config.maxUploadSizeBytes);
 
-      response.setHeader("Content-Type", "application/zip");
-      response.setHeader(
-        "Content-Disposition",
-        'attachment; filename="homevault-download.zip"',
+      const zipFilename = await generateZipFilename(
+        prisma,
+        userId,
+        body.folderIds,
+        body.fileIds,
+      );
+
+      const tempPath = path.join(
+        os.tmpdir(),
+        `homevault-zip-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.zip`,
       );
       const archive = archiver("zip", { zlib: { level: 1 } });
-      archive.on("error", (error) => {
-        response.destroy(error);
-      });
-      archive.pipe(response);
+      const usedEntryNames = new Set<string>();
 
-      for (const file of files) {
-        archive.file(
-          await resolveExistingOriginalPath(config, file.physicalRelativePath),
-          {
-            name: sanitizeZipEntryName(file.logicalPath),
-          },
+      try {
+        // Add directory entries for all folders (including empty folders)
+        const sortedFolders = [...folders].sort(
+          (a, b) => a.logicalPath.length - b.logicalPath.length,
         );
-      }
 
-      await archive.finalize();
+        for (const folder of sortedFolders) {
+          const rawName = sanitizeZipEntryName(
+            folder.logicalPath,
+            baseLogicalPath,
+          );
+          const uniqueDirName = getUniqueZipEntryName(
+            rawName,
+            usedEntryNames,
+            true,
+          );
+          archive.append(Buffer.from(""), { name: uniqueDirName });
+        }
+
+        // Add file entries
+        for (const file of files) {
+          const rawName = sanitizeZipEntryName(
+            file.logicalPath,
+            baseLogicalPath,
+          );
+          const uniqueFileName = getUniqueZipEntryName(
+            rawName,
+            usedEntryNames,
+            false,
+          );
+          archive.file(
+            await resolveExistingOriginalPath(
+              config,
+              file.physicalRelativePath,
+            ),
+            {
+              name: uniqueFileName,
+            },
+          );
+        }
+
+        const writeStream = fs.createWriteStream(tempPath);
+        const writePipeline = pipeline(archive, writeStream);
+        await Promise.all([archive.finalize(), writePipeline]);
+
+        await new Promise<void>((resolve, reject) => {
+          response.download(
+            tempPath,
+            zipFilename,
+            (error: Error | null) => {
+              if (error) reject(error);
+              else resolve();
+            },
+          );
+        });
+      } finally {
+        fs.promises.rm(tempPath, { force: true }).catch(() => {
+          /* ignore cleanup failures */
+        });
+      }
     }),
   );
 
   return router;
 }
 
-async function collectZipFiles(
+async function generateZipFilename(
+  prisma: PrismaClient,
+  ownerId: string,
+  folderIds: string[],
+  fileIds: string[],
+): Promise<string> {
+  const singleFolderId = folderIds.length === 1 ? folderIds[0] : undefined;
+  const singleFileId = fileIds.length === 1 ? fileIds[0] : undefined;
+
+  if (singleFolderId && fileIds.length === 0) {
+    const folder = await prisma.folder.findFirst({
+      where: { id: singleFolderId, ownerId, deletedAt: null },
+    });
+    if (folder) {
+      return `${sanitizeDownloadFilename(folder.name)}.zip`;
+    }
+  }
+
+  if (singleFileId && folderIds.length === 0) {
+    const file = await prisma.fileEntry.findFirst({
+      where: { id: singleFileId, ownerId, deletedAt: null },
+    });
+    if (file) {
+      return `${sanitizeDownloadFilename(file.originalName)}.zip`;
+    }
+  }
+
+  // Check if all selected files & folders share the exact same parent folder
+  const [directFiles, directFolders] = await Promise.all([
+    fileIds.length > 0
+      ? prisma.fileEntry.findMany({
+          where: { ownerId, id: { in: fileIds }, deletedAt: null },
+          select: { parentId: true },
+        })
+      : [],
+    folderIds.length > 0
+      ? prisma.folder.findMany({
+          where: { ownerId, id: { in: folderIds }, deletedAt: null },
+          select: { parentId: true },
+        })
+      : [],
+  ]);
+
+  const allParentIds = [
+    ...directFiles.map((f) => f.parentId),
+    ...directFolders.map((f) => f.parentId),
+  ];
+  const firstParentId = allParentIds[0] ?? null;
+  const sameParent =
+    allParentIds.length > 0 &&
+    allParentIds.every((pid) => pid === firstParentId);
+
+  if (sameParent && typeof firstParentId === "string") {
+    const parentFolder = await prisma.folder.findFirst({
+      where: { id: firstParentId, ownerId, deletedAt: null },
+    });
+    if (parentFolder) {
+      return `${sanitizeDownloadFilename(parentFolder.name)}.zip`;
+    }
+  }
+
+  const total = folderIds.length + fileIds.length;
+  if (total > 0) {
+    return `selection-${total}-items.zip`;
+  }
+
+  return "homevault-download.zip";
+}
+
+interface ZipContentResult {
+  files: FileEntry[];
+  folders: Folder[];
+  baseLogicalPath: string;
+}
+
+async function collectZipContent(
   prisma: PrismaClient,
   ownerId: string,
   fileIds: string[],
   folderIds: string[],
-): Promise<FileEntry[]> {
+): Promise<ZipContentResult> {
   const directFiles =
     fileIds.length > 0
       ? await prisma.fileEntry.findMany({
@@ -220,21 +407,22 @@ async function collectZipFiles(
           },
         })
       : [];
+
+  const directFolders =
+    folderIds.length > 0
+      ? await prisma.folder.findMany({
+          where: {
+            ownerId,
+            deletedAt: null,
+            id: { in: folderIds },
+          },
+        })
+      : [];
+
   const folderFiles: FileEntry[] = [];
+  const childFolders: Folder[] = [];
 
-  for (const folderId of folderIds) {
-    const folder = await prisma.folder.findFirst({
-      where: {
-        id: folderId,
-        ownerId,
-        deletedAt: null,
-      },
-    });
-
-    if (!folder) {
-      continue;
-    }
-
+  for (const folder of directFolders) {
     const files = await prisma.fileEntry.findMany({
       where: {
         ownerId,
@@ -243,14 +431,59 @@ async function collectZipFiles(
       },
     });
     folderFiles.push(...files);
+
+    const subFolders = await prisma.folder.findMany({
+      where: {
+        ownerId,
+        deletedAt: null,
+        logicalPath: { startsWith: `${folder.logicalPath}/` },
+      },
+    });
+    childFolders.push(...subFolders);
   }
 
-  const unique = new Map<string, FileEntry>();
+  const uniqueFilesMap = new Map<string, FileEntry>();
   for (const file of [...directFiles, ...folderFiles]) {
-    unique.set(file.id, file);
+    uniqueFilesMap.set(file.id, file);
+  }
+  const files = [...uniqueFilesMap.values()];
+
+  const uniqueFoldersMap = new Map<string, Folder>();
+  for (const folder of [...directFolders, ...childFolders]) {
+    uniqueFoldersMap.set(folder.id, folder);
+  }
+  const folders = [...uniqueFoldersMap.values()];
+
+  let baseLogicalPath = "/";
+
+  if (folderIds.length === 1 && fileIds.length === 0) {
+    const selectedFolder = directFolders[0];
+    if (selectedFolder) {
+      const lastSlash = selectedFolder.logicalPath.lastIndexOf("/");
+      baseLogicalPath =
+        lastSlash > 0 ? selectedFolder.logicalPath.slice(0, lastSlash) : "/";
+    }
+  } else {
+    const allSelectedParentIds = [
+      ...directFiles.map((f) => f.parentId),
+      ...directFolders.map((f) => f.parentId),
+    ];
+    const firstParentId = allSelectedParentIds[0] ?? null;
+    const sameParent =
+      allSelectedParentIds.length > 0 &&
+      allSelectedParentIds.every((pid) => pid === firstParentId);
+
+    if (sameParent && typeof firstParentId === "string") {
+      const parentFolder = await prisma.folder.findFirst({
+        where: { id: firstParentId, ownerId, deletedAt: null },
+      });
+      if (parentFolder) {
+        baseLogicalPath = parentFolder.logicalPath;
+      }
+    }
   }
 
-  return [...unique.values()];
+  return { files, folders, baseLogicalPath };
 }
 
 function assertZipWithinLimits(files: FileEntry[], maxBytes: number): void {
@@ -283,7 +516,34 @@ function previewContentType(file: FileEntry): string {
       : "text/plain; charset=utf-8";
   }
 
-  return file.mimeType;
+  const ext = (file.extension ?? "").toLowerCase();
+  if (file.mimeType && file.mimeType !== "application/octet-stream") {
+    return file.mimeType;
+  }
+
+  const extMap: Record<string, string> = {
+    ".mov": "video/quicktime",
+    ".mp4": "video/mp4",
+    ".m4v": "video/x-m4v",
+    ".webm": "video/webm",
+    ".mkv": "video/x-matroska",
+    ".avi": "video/x-msvideo",
+    ".heic": "image/heic",
+    ".heif": "image/heif",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+    ".svg": "image/svg+xml",
+    ".bmp": "image/bmp",
+    ".pdf": "application/pdf",
+    ".mp3": "audio/mpeg",
+    ".m4a": "audio/mp4",
+    ".wav": "audio/wav",
+  };
+
+  return extMap[ext] || file.mimeType || "application/octet-stream";
 }
 
 async function createHeicPreviewBuffer(filePath: string): Promise<Buffer> {
@@ -310,24 +570,61 @@ async function createHeicPreviewBuffer(filePath: string): Promise<Buffer> {
 }
 
 function sanitizeDownloadFilename(filename: string): string {
+  // Strip control characters, quotes, and path separators.
   return (
     filename
-      .replace(/[\r\n"\\]/gu, "_")
-      .replace(/[^\x20-\x7E]/gu, "_")
-      .slice(0, 180) || "download"
+      // eslint-disable-next-line no-control-regex
+      .replace(/[\u0000-\u001F\u007F]/gu, "")
+      .replace(/[/\\:*?"<>|]/gu, "_")
+      .replace(/[\r\n]/gu, "_")
+      .trim()
+      .replace(/[\s.]+$/gu, "") || "download"
   );
 }
 
-function sanitizeZipEntryName(logicalPath: string): string {
-  const segments = logicalPath
+function relativeLogicalPath(
+  logicalPath: string,
+  baseLogicalPath: string,
+): string {
+  if (baseLogicalPath === "/") {
+    return logicalPath.startsWith("/") ? logicalPath.slice(1) : logicalPath;
+  }
+
+  if (logicalPath === baseLogicalPath) {
+    const lastSlash = logicalPath.lastIndexOf("/");
+    return lastSlash >= 0 ? logicalPath.slice(lastSlash + 1) : logicalPath;
+  }
+
+  if (logicalPath.startsWith(`${baseLogicalPath}/`)) {
+    return logicalPath.slice(baseLogicalPath.length + 1);
+  }
+
+  return logicalPath.startsWith("/") ? logicalPath.slice(1) : logicalPath;
+}
+
+function sanitizeZipEntryName(
+  logicalPath: string,
+  baseLogicalPath: string,
+): string {
+  const relPath = relativeLogicalPath(logicalPath, baseLogicalPath);
+  const rawSegments = relPath
     .split("/")
-    .filter((segment) => segment.length > 0)
-    .map((segment) => sanitizeDownloadFilename(segment));
+    .map((segment) => segment.trim())
+    .filter((segment) => segment.length > 0);
+
+  if (rawSegments.some((segment) => segment === ".." || segment === ".")) {
+    throw new AppError(
+      400,
+      "ZIP_ENTRY_UNSAFE",
+      "Selected file path cannot be added to a ZIP safely.",
+    );
+  }
+
+  const segments = rawSegments.map((segment) => sanitizeZipSegment(segment));
   const safePath = segments.join("/");
 
   if (
     safePath.length === 0 ||
-    safePath.includes("..") ||
     path.isAbsolute(safePath) ||
     safePath.startsWith("/")
   ) {
@@ -339,6 +636,57 @@ function sanitizeZipEntryName(logicalPath: string): string {
   }
 
   return safePath;
+}
+
+function sanitizeZipSegment(segment: string): string {
+  return (
+    segment
+      // eslint-disable-next-line no-control-regex
+      .replace(/[\u0000-\u001F\u007F]/gu, "")
+      .replace(/[/\\:*?"<>|]/gu, "_")
+      .replace(/[\r\n]/gu, "_")
+      .trim()
+      .replace(/[\s.]+$/gu, "") || "item"
+  );
+}
+
+function getUniqueZipEntryName(
+  entryName: string,
+  usedNames: Set<string>,
+  isDirectory = false,
+): string {
+  const cleanPath = entryName.replace(/\/+$/g, "");
+  const isDir = isDirectory || entryName.endsWith("/");
+
+  const targetKey = isDir ? `${cleanPath}/` : cleanPath;
+  if (!usedNames.has(targetKey)) {
+    usedNames.add(targetKey);
+    return targetKey;
+  }
+
+  const dotIndex = cleanPath.lastIndexOf("/");
+  const filename = dotIndex >= 0 ? cleanPath.slice(dotIndex + 1) : cleanPath;
+  const dirPrefix = dotIndex >= 0 ? cleanPath.slice(0, dotIndex + 1) : "";
+
+  const extDotIndex = filename.lastIndexOf(".");
+  const hasExt = !isDir && extDotIndex > 0;
+  const baseName = hasExt ? filename.slice(0, extDotIndex) : filename;
+  const ext = hasExt ? filename.slice(extDotIndex) : "";
+
+  let counter = 1;
+  while (counter <= 9999) {
+    const candidateName = `${dirPrefix}${baseName} (${counter})${ext}`;
+    const candidateKey = isDir ? `${candidateName}/` : candidateName;
+    if (!usedNames.has(candidateKey)) {
+      usedNames.add(candidateKey);
+      return candidateKey;
+    }
+    counter++;
+  }
+
+  const fallbackKey = isDir ? `${cleanPath}_dup/` : `${cleanPath}_dup`;
+  usedNames.add(fallbackKey);
+  return fallbackKey;
 }
 
 function requireUserId(request: Express.Request): string {

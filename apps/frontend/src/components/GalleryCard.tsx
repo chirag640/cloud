@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { ReactElement } from "react";
-import { Download, MoreVertical, Trash2 } from "lucide-react";
+import { Download, Pencil, Play, Trash2 } from "lucide-react";
 import type { FileItem } from "../api";
 import { formatBytes, previewKind } from "../fileUtils";
 import { FileTypeIcon } from "./FileTypeIcon";
@@ -25,6 +25,8 @@ export function GalleryCard({
   const hasThumbnail = file.preview.thumbnail;
   const kind = previewKind(file);
   const [imageFailed, setImageFailed] = useState(false);
+  const [imageLoaded, setImageLoaded] = useState(false);
+
   const imageSrc = hasThumbnail
     ? `/api/v1/thumbnails/files/${file.id}`
     : kind === "image" || kind === "video"
@@ -58,12 +60,23 @@ export function GalleryCard({
         aria-label={`Preview ${file.originalName}`}
       >
         {imageSrc && !imageFailed ? (
-          <img
-            src={imageSrc}
-            alt={file.originalName}
-            loading="lazy"
-            onError={() => setImageFailed(true)}
-          />
+          <div className="gallery-thumb-wrapper">
+            {!imageLoaded ? <div className="gallery-shimmer-skeleton" /> : null}
+            <img
+              src={imageSrc}
+              alt={file.originalName}
+              loading="lazy"
+              decoding="async"
+              className={imageLoaded ? "loaded" : "loading"}
+              onLoad={() => setImageLoaded(true)}
+              onError={() => setImageFailed(true)}
+            />
+            {kind === "video" ? (
+              <div className="video-play-badge" aria-label="Video">
+                <Play size={12} fill="currentColor" />
+              </div>
+            ) : null}
+          </div>
         ) : (
           <div className="gallery-placeholder">
             <FileTypeIcon file={file} size={36} />
@@ -95,10 +108,10 @@ export function GalleryCard({
                 e.stopPropagation();
                 onRename();
               }}
-              title="Rename"
+              title="Rename file"
               aria-label={`Rename ${file.originalName}`}
             >
-              <MoreVertical size={15} />
+              <Pencil size={15} />
             </button>
           ) : null}
           <button

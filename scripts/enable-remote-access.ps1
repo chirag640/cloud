@@ -43,8 +43,8 @@ Write-Host "Enabling Cloudflare Tunnel for HomeVault on localhost port $port..."
 # Stop any previous cloudflared processes
 Get-Process -Name 'cloudflared' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 
-# Start cloudflared background process
-$process = Start-Process -FilePath $cloudflaredExe -ArgumentList "tunnel", "--url", "http://127.0.0.1:$port" -RedirectStandardError $logFile -PassThru -NoNewWindow
+# Start cloudflared background process with http2 protocol for maximum ISP compatibility
+$process = Start-Process -FilePath $cloudflaredExe -ArgumentList "tunnel", "--protocol", "http2", "--url", "http://127.0.0.1:$port" -RedirectStandardError $logFile -PassThru -NoNewWindow
 
 Write-Host 'Waiting for Cloudflare to establish a tunnel (up to 20s)...'
 
@@ -63,10 +63,36 @@ while ((Get-Date) -lt $deadline) {
 }
 
 Write-Host ''
-Write-Host 'Cloudflare Tunnel is enabled for HomeVault.'
 if ($tunnelUrl) {
-  Write-Host "Public Secure HTTPS URL: $tunnelUrl"
-  Write-Host 'Open this link on your iPhone, Android, or any device anywhere in the world!'
+  Write-Host 'Cloudflare Tunnel process started.'
+  Write-Host "Assigned Tunnel URL: $tunnelUrl"
+  Write-Host 'Verifying global DNS propagation & HTTPS connectivity (up to 30s)...'
+
+  $tunnelReady = $false
+  $verifyDeadline = (Get-Date).AddSeconds(30)
+  while ((Get-Date) -lt $verifyDeadline) {
+    try {
+      $response = Invoke-WebRequest -Uri $tunnelUrl -UseBasicParsing -TimeoutSec 5 -ErrorAction Stop
+      if ($response.StatusCode -ge 200 -and $response.StatusCode -lt 500) {
+        $tunnelReady = $true
+        break
+      }
+    } catch {
+      # DNS propagation or connection setup in progress
+    }
+    Start-Sleep -Seconds 2
+  }
+
+  Write-Host ''
+  if ($tunnelReady) {
+    Write-Host 'Cloudflare Tunnel is ACTIVE and VERIFIED READY.'
+    Write-Host "Public Secure HTTPS URL: $tunnelUrl"
+    Write-Host 'Open this link on your iPhone, Android, or any device anywhere in the world!'
+  } else {
+    Write-Host "Public Secure HTTPS URL: $tunnelUrl"
+    Write-Host 'Notice: Cloudflare DNS is taking a few extra seconds to propagate globally.'
+    Write-Host 'Please wait 10-15 seconds before opening the link in your browser.'
+  }
 } else {
   Write-Host "Tunnel process started (PID: $($process.Id)). Log file: $logFile"
   Write-Host 'URL not yet visible — run .\scripts\remote-access-status.ps1 in a few seconds for the URL.'

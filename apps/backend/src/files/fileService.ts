@@ -9,7 +9,7 @@ import {
   removeStoredFileIfExists,
 } from "../storage/fileStore.js";
 import { scheduleThumbnailGeneration } from "../media/thumbnails.js";
-import type { DbClient } from "./db.js";
+import type { DbClient } from "../database/client.js";
 import {
   assertSiblingNameAvailable,
   getParentContext,

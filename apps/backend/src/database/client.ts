@@ -1,6 +1,9 @@
 import { PrismaClient } from "@prisma/client";
+import type { Prisma } from "@prisma/client";
 import type { AppConfig } from "../config/env.js";
 import { ensureDataDirectories, toPrismaSqliteUrl } from "../config/paths.js";
+
+export type DbClient = PrismaClient | Prisma.TransactionClient;
 
 export function createPrismaClient(config: AppConfig): PrismaClient {
   process.env.DATABASE_URL = toPrismaSqliteUrl(config.databasePath);

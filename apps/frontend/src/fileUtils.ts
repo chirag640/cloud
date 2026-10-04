@@ -8,8 +8,68 @@ export interface UploadEntry {
   path: string;
 }
 
-export function previewKind(file: Pick<FileItem, "preview">): PreviewKind {
-  return file.preview.kind;
+export function previewKind(
+  file: Pick<FileItem, "preview"> & Partial<FileItem>,
+): PreviewKind {
+  if (file.preview?.kind && file.preview.kind !== "none") {
+    return file.preview.kind;
+  }
+
+  const ext = (file.extension || file.originalName?.split(".").pop() || "")
+    .toLowerCase()
+    .replace(".", "");
+  const mime = (file.mimeType || "").toLowerCase();
+
+  if (
+    mime.startsWith("image/") ||
+    [
+      "jpg",
+      "jpeg",
+      "png",
+      "gif",
+      "webp",
+      "heic",
+      "heif",
+      "svg",
+      "bmp",
+      "tiff",
+      "avif",
+    ].includes(ext)
+  ) {
+    return "image";
+  }
+
+  if (
+    mime.startsWith("video/") ||
+    [
+      "mp4",
+      "mov",
+      "webm",
+      "mkv",
+      "avi",
+      "m4v",
+      "hevc",
+      "wmv",
+      "flv",
+      "3gp",
+      "ts",
+    ].includes(ext)
+  ) {
+    return "video";
+  }
+
+  if (
+    mime.startsWith("audio/") ||
+    ["mp3", "wav", "m4a", "aac", "flac", "ogg", "wma", "aiff"].includes(ext)
+  ) {
+    return "audio";
+  }
+
+  if (mime === "application/pdf" || ext === "pdf") {
+    return "pdf";
+  }
+
+  return "none";
 }
 
 export function isGalleryFile(file: Pick<FileItem, "preview">): boolean {

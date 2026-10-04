@@ -1,5 +1,5 @@
 import type { FileEntry, Folder } from "@prisma/client";
-import type { DbClient } from "./db.js";
+import type { DbClient } from "../database/client.js";
 
 export interface FolderStats {
   sizeBytes: bigint;

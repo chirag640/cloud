@@ -47,6 +47,12 @@ const uploadQuerySchema = z.object({
   parentId: z.string().optional(),
   duplicateAction: z.enum(["keep", "cancel"]).default("keep"),
   collection: z.enum(["files", "gallery"]).default("files"),
+  token: z.string().optional(),
+  apiKey: z.string().optional(),
+  paths: z.string().optional(),
+  path: z.string().optional(),
+  filename: z.string().optional(),
+  name: z.string().optional(),
 });
 
 interface UploadedFileResult {
@@ -94,7 +100,6 @@ export function uploadRoutes(prisma: PrismaClient, config: AppConfig): Router {
     ...approved,
     asyncHandler(async (request, response) => {
       const userId = requireUserId(request);
-      assertMultipart(request.headers["content-type"]);
       assertRequestWithinLimit(
         request.headers["content-length"],
         config.maxUploadSizeBytes,
@@ -105,15 +110,31 @@ export function uploadRoutes(prisma: PrismaClient, config: AppConfig): Router {
       );
       const query = uploadQuerySchema.parse(request.query);
       const parentId = parseParentId(query.parentId);
-      const results = await receiveMultipartUpload(
-        prisma,
-        config,
-        userId,
-        request,
-        parentId,
-        query.duplicateAction,
-        query.collection,
-      );
+
+      const contentType = (request.headers["content-type"] || "").toLowerCase();
+      const isMultipart =
+        contentType.includes("multipart/form-data") &&
+        contentType.includes("boundary=");
+
+      const results = isMultipart
+        ? await receiveMultipartUpload(
+            prisma,
+            config,
+            userId,
+            request,
+            parentId,
+            query.duplicateAction,
+            query.collection,
+          )
+        : await receiveDirectBinaryUpload(
+            prisma,
+            config,
+            userId,
+            request,
+            parentId,
+            query.duplicateAction,
+            query.collection,
+          );
 
       sendSuccess(
         response,
@@ -230,6 +251,113 @@ async function receiveMultipartUpload(
   });
 }
 
+async function receiveDirectBinaryUpload(
+  prisma: PrismaClient,
+  config: AppConfig,
+  userId: string,
+  request: Request,
+  parentId: string | null,
+  duplicateAction: "keep" | "cancel",
+  collection: "files" | "gallery",
+): Promise<UploadedFileResult[]> {
+  const requestByteBudget: RequestByteBudget = {
+    maxBytes: config.maxUploadSizeBytes,
+    bytesReceived: 0,
+  };
+
+  const rawContentType = (request.headers["content-type"] || "application/octet-stream").toLowerCase();
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+
+  let filename = extractFilenameFromRequest(request);
+  if (!filename) {
+    const isVideo = rawContentType.startsWith("video/");
+    const fallbackExt = isVideo ? ".mov" : ".jpg";
+    const timestamp = now.toISOString().replace(/[-:T]/g, "").slice(0, 14);
+    filename = `iPhone_${timestamp}${fallbackExt}`;
+  }
+
+  const isVideo =
+    rawContentType.startsWith("video/") ||
+    /\.(mov|mp4|m4v|hevc)$/i.test(filename);
+
+  let submittedPath = typeof request.query.paths === "string" ? request.query.paths : "";
+  if (!submittedPath && typeof request.query.path === "string") {
+    submittedPath = `${request.query.path.replace(/\/+$/, "")}/${filename}`;
+  }
+  if (!submittedPath) {
+    if (collection === "gallery") {
+      const subFolder = isVideo ? "Videos" : "Photos";
+      submittedPath = `iPhone/${subFolder}/${year}-${month}/${filename}`;
+    } else {
+      submittedPath = filename;
+    }
+  }
+
+  const info: FileInfo = {
+    filename,
+    mimeType: rawContentType,
+    encoding: "binary",
+  };
+
+  const result = await handleFilePart(
+    prisma,
+    config,
+    userId,
+    parentId,
+    duplicateAction,
+    collection,
+    request,
+    info,
+    submittedPath,
+    requestByteBudget,
+  );
+
+  return [result];
+}
+
+function extractFilenameFromRequest(request: Request): string | null {
+  const xFilename = request.header("x-filename") || request.header("x-file-name");
+  if (xFilename && xFilename.trim().length > 0) {
+    try {
+      return path.basename(xFilename.trim());
+    } catch {
+      // ignore
+    }
+  }
+
+  if (typeof request.query.filename === "string" && request.query.filename.trim().length > 0) {
+    try {
+      return path.basename(request.query.filename.trim());
+    } catch {
+      // ignore
+    }
+  }
+
+  if (typeof request.query.name === "string" && request.query.name.trim().length > 0) {
+    try {
+      return path.basename(request.query.name.trim());
+    } catch {
+      // ignore
+    }
+  }
+
+  const disposition = request.header("content-disposition");
+  if (disposition) {
+    const match = /filename\*?=['"]?(?:UTF-\d['"]*)?([^;\r\n"']*)['"]?/i.exec(disposition);
+    if (match && match[1]) {
+      try {
+        return path.basename(decodeURIComponent(match[1]));
+      } catch {
+        return path.basename(match[1]);
+      }
+    }
+  }
+
+  return null;
+}
+
 async function handleFilePart(
   prisma: PrismaClient,
   config: AppConfig,
@@ -309,27 +437,85 @@ async function handleFilePart(
         originalName,
       );
     } else {
-      await assertSiblingNameAvailable(
-        prisma,
-        userId,
-        parent.parentId,
-        originalName,
-      );
+      try {
+        await assertSiblingNameAvailable(
+          prisma,
+          userId,
+          parent.parentId,
+          originalName,
+        );
+      } catch (error) {
+        if (duplicateAction === "cancel") {
+          await removeTempFileIfExists(config, upload.tempRelativePath);
+          await prisma.upload.update({
+            where: { id: upload.id },
+            data: {
+              status: "cancelled",
+              bytesReceived,
+              sha256,
+              cancelledAt: new Date(),
+            },
+          });
+          return {
+            uploadId: upload.id,
+            file: null,
+            duplicateMatches: [],
+            cancelled: true,
+          };
+        }
+        throw error;
+      }
     }
 
     const detected = await fileTypeFromFile(
       resolveTempPath(config, upload.tempRelativePath),
     );
-    const mimeType = detected?.mime ?? sanitizeMimeType(info.mimeType);
-    const extension = detected?.ext
+    let mimeType = detected?.mime ?? sanitizeMimeType(info.mimeType);
+    let extension = detected?.ext
       ? `.${detected.ext}`
       : normalizedExtension(finalName);
-    if (collection === "gallery" && !isGalleryUpload(mimeType, extension)) {
-      throw new AppError(
-        415,
-        "GALLERY_MEDIA_ONLY",
-        "Gallery uploads must be images or videos.",
-      );
+
+    // If filename has an autogenerated iPhone fallback name (like iPhone_...jpg) but detected is a video or another format
+    if (finalName.startsWith("iPhone_") && detected?.ext) {
+      const correctExt = `.${detected.ext}`;
+      if (extension !== correctExt) {
+        extension = correctExt;
+        finalName = finalName.replace(/\.[^.]+$/, "") + correctExt;
+      }
+    }
+
+    // Infer mimeType from extension if undetected or octet-stream
+    if (!detected && (!mimeType || mimeType === "application/octet-stream")) {
+      const ext = (extension || "").toLowerCase();
+      const extMimeMap: Record<string, string> = {
+        ".mov": "video/quicktime",
+        ".mp4": "video/mp4",
+        ".m4v": "video/x-m4v",
+        ".webm": "video/webm",
+        ".mkv": "video/x-matroska",
+        ".avi": "video/x-msvideo",
+        ".hevc": "video/mp4",
+        ".heic": "image/heic",
+        ".heif": "image/heif",
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".png": "image/png",
+        ".webp": "image/webp",
+        ".gif": "image/gif",
+        ".svg": "image/svg+xml",
+        ".pdf": "application/pdf",
+        ".mp3": "audio/mpeg",
+        ".m4a": "audio/mp4",
+        ".wav": "audio/wav",
+      };
+      if (extMimeMap[ext]) {
+        mimeType = extMimeMap[ext];
+      }
+    }
+
+    let finalCollection = collection;
+    if (finalCollection === "gallery" && !isGalleryUpload(mimeType, extension)) {
+      finalCollection = "files";
     }
     const internal = createInternalStorageName(finalName);
     const persistedRelativePath = internal.physicalRelativePath;
@@ -354,7 +540,7 @@ async function handleFilePart(
           sha256,
           parentId: parent.parentId,
           ownerId: userId,
-          collection,
+          collection: finalCollection,
           thumbnailStatus: mimeType.startsWith("image/")
             ? "pending"
             : "not_applicable",
@@ -461,11 +647,44 @@ function uploadPathParts(filename: string): string[] {
 }
 
 function isGalleryUpload(mimeType: string, extension: string | null): boolean {
+  const ext = (extension || "").toLowerCase();
+  const mime = (mimeType || "").toLowerCase();
   return (
-    mimeType.startsWith("image/") ||
-    mimeType.startsWith("video/") ||
-    extension === ".heic" ||
-    extension === ".heif"
+    mime.startsWith("image/") ||
+    mime.startsWith("video/") ||
+    mime.startsWith("audio/") ||
+    [
+      ".heic",
+      ".heif",
+      ".mov",
+      ".mp4",
+      ".m4v",
+      ".hevc",
+      ".avi",
+      ".mkv",
+      ".webm",
+      ".flv",
+      ".wmv",
+      ".3gp",
+      ".ts",
+      ".mts",
+      ".m2ts",
+      ".vob",
+      ".ogv",
+      ".jpg",
+      ".jpeg",
+      ".png",
+      ".gif",
+      ".webp",
+      ".bmp",
+      ".tiff",
+      ".tif",
+      ".svg",
+      ".raw",
+      ".dng",
+      ".cr2",
+      ".nef",
+    ].includes(ext)
   );
 }
 
@@ -550,19 +769,6 @@ async function findDuplicateMatches(
     logicalPath: match.logicalPath,
     size: match.size.toString(),
   }));
-}
-
-function assertMultipart(contentType: string | string[] | undefined): void {
-  if (
-    typeof contentType !== "string" ||
-    !contentType.toLowerCase().includes("multipart/form-data")
-  ) {
-    throw new AppError(
-      415,
-      "MULTIPART_REQUIRED",
-      "Uploads must use multipart/form-data.",
-    );
-  }
 }
 
 function assertRequestWithinLimit(

@@ -5,9 +5,9 @@ HomeVault is a local-first personal file server for a Windows laptop. Storage, m
 ## Runtime Topology
 
 ```text
-Browser on laptop/tablet/phone
+Electron Desktop Companion / Browser / Mobile PWA
         |
-        | HTTPS over private tailnet, or HTTP over trusted private LAN
+        | HTTPS over private tailnet, or HTTP over localhost/trusted LAN
         v
 Access layer
         |
@@ -30,9 +30,14 @@ HomeVault/
 |   |-- backend/
 |   |   |-- prisma/
 |   |   `-- src/
-|   `-- frontend/
+|   |-- frontend/
+|   |   `-- src/
+|   `-- desktop/
 |       `-- src/
 |-- docs/
+|   |-- ARCHITECTURE.md
+|   |-- CLEANUP_REPORT.md
+|   |-- DESIGN_SYSTEM.md
 |   |-- IMPLEMENTATION_STATUS.md
 |   |-- ISSUES_FOUND.md
 |   `-- DECISIONS.md
@@ -101,6 +106,7 @@ Production startup rejects non-localhost hosts and non-`5050` ports.
 - `recycle`: logical delete, physical recycle storage, restore, permanent purge, retention cleanup.
 - `system`: network info, service health, storage health, remote-access status.
 - `maintenance`: startup cleanup for abandoned uploads and recycle retention.
+- `http`: request ID tracking, request context middleware, structured envelopes, and centralized error handling.
 
 ## Frontend Modules
 
@@ -109,9 +115,15 @@ Production startup rejects non-localhost hosts and non-`5050` ports.
 - Upload tray with drag-and-drop, file picker, progress, and pending cancel UI.
 - Gallery and preview surfaces for supported media.
 - Recycle bin and restore flows.
-- Dashboard with storage and remote-access health.
-- Settings for sessions and theme.
+- Dashboard with storage capacity overview and quick actions.
+- Settings for sessions, theme, and desktop companion integration.
 - Responsive desktop sidebar and mobile bottom navigation.
+
+## Desktop Companion Module
+
+- `apps/desktop/src/main.ts`: Electron lifecycle, single-instance enforcement, system tray integration, autonomous backend process supervisor (`127.0.0.1:5050`), and process tree teardown on shutdown.
+- `apps/desktop/src/preload.ts`: Context-isolated secure bridge (`homevaultDesktop`).
+- `apps/frontend/src/desktopBridge.ts`: Polymorphic bridge providing clean boundaries between Web/PWA and native Electron.
 
 ## File Storage Model
 

@@ -56,6 +56,7 @@ export interface FileItem {
   collection: "files" | "gallery";
   deletedAt: string | null;
   thumbnailStatus: string;
+  isFavorite?: boolean;
   preview: {
     kind: PreviewKind;
     thumbnail: boolean;
@@ -143,6 +144,26 @@ export interface BackupJob {
   exitCode: number | null;
   message: string | null;
   outputTail: string;
+}
+
+export interface IphoneBackupsData {
+  totalFiles: number;
+  totalBytes: string;
+  photoCount: number;
+  totalPhotoBytes: string;
+  videoCount: number;
+  totalVideoBytes: string;
+  files: FileItem[];
+}
+
+export interface IphoneSyncCheckResult {
+  backedUpNames: string[];
+  unuploadedNames: string[];
+  summary: {
+    totalChecked: number;
+    alreadyBackedUp: number;
+    pendingUpload: number;
+  };
 }
 
 export interface DashboardSummary {

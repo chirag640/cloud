@@ -1,7 +1,7 @@
 import { Prisma, type Folder } from "@prisma/client";
 import { validateUserFilename } from "../config/paths.js";
 import { AppError } from "../http/errors.js";
-import type { DbClient } from "./db.js";
+import type { DbClient } from "../database/client.js";
 
 export interface ParentContext {
   parentId: string | null;

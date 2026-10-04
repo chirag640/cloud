@@ -461,6 +461,67 @@ describe("uploads, downloads, and recycle bin", () => {
       .expect(201);
     return uploadResponseSchema.parse(response.body as unknown);
   }
+
+  it("allows mobile shortcut uploads using query token without CSRF token or session cookie", async () => {
+    // 1. Fetch user's mobile sync token
+    const tokenRes = await agent
+      .get("/api/v1/auth/mobile-sync-token")
+      .expect(200);
+    const tokenBody = tokenRes.body as { data: { token: string } };
+    const token = tokenBody.data.token;
+    expect(token).toMatch(/^hvsync_/);
+
+    // 2. Create a clean non-browser client without session cookies or CSRF cookies
+    const mobileClient = request(server.app);
+    const filename = "shortcut_video.mp4";
+    const content = Buffer.from("iphone video data via shortcut");
+
+    const uploadRes = await mobileClient
+      .post("/api/v1/uploads")
+      .query({ collection: "gallery", token })
+      .field("paths", `iPhone/Videos/2026-10/${filename}`)
+      .attach("files", content, { filename, contentType: "video/mp4" })
+      .expect(201);
+
+    const data = uploadResponseSchema.parse(uploadRes.body as unknown);
+    expect(data.data.uploads).toHaveLength(1);
+    expect(data.data.uploads[0]?.file?.originalName).toBe(filename);
+    expect(data.data.uploads[0]?.file?.logicalPath).toBe(
+      `/iPhone/Videos/2026-10/${filename}`,
+    );
+
+    // 3. Verify that requests WITHOUT token and WITHOUT CSRF are rejected
+    await mobileClient
+      .post("/api/v1/uploads")
+      .query({ collection: "gallery" })
+      .field("paths", "malicious.mp4")
+      .attach("files", content, { filename: "malicious.mp4", contentType: "video/mp4" })
+      .expect(403);
+  });
+
+  it("allows direct binary stream uploads (non-multipart) from Apple Shortcuts (Request Body: File)", async () => {
+    const tokenRes = await agent
+      .get("/api/v1/auth/mobile-sync-token")
+      .expect(200);
+    const tokenBody = tokenRes.body as { data: { token: string } };
+    const token = tokenBody.data.token;
+
+    // Direct binary post (Content-Type: video/mp4, body: raw Buffer) - exactly what iOS Shortcuts "Request Body: File" sends!
+    const mobileClient = request(server.app);
+    const rawVideoContent = Buffer.from("direct raw binary video stream from iphone shortcut");
+
+    const uploadRes = await mobileClient
+      .post("/api/v1/uploads")
+      .query({ collection: "gallery", token, filename: "direct_shortcut_clip.mp4" })
+      .set("content-type", "video/mp4")
+      .send(rawVideoContent)
+      .expect(201);
+
+    const data = uploadResponseSchema.parse(uploadRes.body as unknown);
+    expect(data.data.uploads).toHaveLength(1);
+    expect(data.data.uploads[0]?.file?.originalName).toBe("direct_shortcut_clip.mp4");
+    expect(data.data.uploads[0]?.file?.logicalPath).toContain("direct_shortcut_clip.mp4");
+  });
 });
 
 async function getCsrfToken(
